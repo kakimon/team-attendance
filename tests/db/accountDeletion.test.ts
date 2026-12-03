@@ -95,6 +95,8 @@ const FKS_PHASE4B = [
 const FKS_U1 = [...FKS_PHASE4B, 'private.rate_events.user_id:c:notnull'].sort() // creation records go with the account
 const FKS_D35 = [...FKS_U1, 'players.self_user_id:c:null'].sort()            // a self registration goes with its owner
 const FKS_U4 = [...FKS_D35, 'private.team_member_blocks.user_id:c:notnull'].sort() // block entries go with the account
+const FKS_CONSENT = [...FKS_U4, 'private.terms_consents.user_id:c:notnull'].sort() // consent records go with the account
+const CONSENT = '20261202000000'
 async function fksToUsers(db: Db) {
   return (await db.query<{ k: string }>(`
       select c.conrelid::regclass::text || '.' || a.attname || ':' || c.confdeltype::text || ':' || case when a.attnotnull then 'notnull' else 'null' end as k
@@ -117,7 +119,11 @@ describe('1. per-FK handling (not a blanket SET NULL)', () => {
   })
 
   it('matches the design table with U4 (one more FK: team_member_blocks.user_id, CASCADE, NOT NULL)', async () => {
-    expect(await fksToUsers(await createDb())).toEqual(FKS_U4)
+    expect(await fksToUsers(await createDb({ before: CONSENT }))).toEqual(FKS_U4)
+  })
+
+  it('matches the design table with terms consent (one more FK: terms_consents.user_id, CASCADE, NOT NULL)', async () => {
+    expect(await fksToUsers(await createDb())).toEqual(FKS_CONSENT)
   })
 
   it('U4 block entries are removed with the account (purge + Auth deletion)', async () => {

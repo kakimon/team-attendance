@@ -1,0 +1,8 @@
+# Files left out by `scripts/export-public.sh --without-legal-drafts` (one path per line).
+# Only the undecided legal drafts and what exists solely for them. Checked by tests/unit/publicExport.test.ts.
+app/pages/terms.vue
+app/pages/privacy.vue
+app/pages/contact.vue
+app/components/legal
+app/legal
+tests/unit/legal.test.ts

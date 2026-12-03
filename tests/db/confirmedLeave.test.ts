@@ -17,7 +17,7 @@ async function setup() {
   const token = (await o.getJoinLink(t.id)).token!
   await a.joinByToken(token, '本人'); await b.joinByToken(token, '家族')
   const kid = (await a.registerPlayer(t.id, '単独', null, true)) as { player_id: string }
-  await o.createEvent(t.id, { title: '練習', starts_at: '2026-12-01T09:00:00Z', location: null, note: null })
+  await o.createEvent(t.id, { title: '練習', starts_at: new Date(Date.now() + 30 * 86400_000).toISOString(), location: null, note: null })
   const ev = (await a.loadTeam(t.id))!.events[0]!.id
   const preview = () => a.leaveCleanupPreview(t.id)
   const leave = (hash: string, confirm = LEAVE_CLEANUP_CONFIRM) => a.leaveTeamWithCleanup(t.id, hash, confirm)

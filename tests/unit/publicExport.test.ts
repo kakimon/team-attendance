@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { legalLinksVisible } from '../../app/utils/legalLinks'
-import { CONTACT_FORM_URL, OPERATOR_NAME, PRIVACY_EMAIL } from '../../app/utils/operator'
+import { CONTACT_FORM_URL, OPERATOR_NAME } from '../../app/utils/operator'
 import { isPublicPath } from '../../app/utils/publicPaths'
 
 const repo = join(import.meta.dirname, '../..')
@@ -52,12 +52,11 @@ describe('public pages and operator details', () => {
   it('operator constants are the confirmed ones', () => {
     expect(OPERATOR_NAME).toBe('Imagimo（イマジモ）')
     expect(CONTACT_FORM_URL).toMatch(/^https:\/\/forms\.gle\/[A-Za-z0-9]+$/)
-    expect(PRIVACY_EMAIL).toMatch(/^[a-z0-9.]+@gmail\.com$/)
   })
 
-  it('the only e-mail address anywhere in the app is the operator contact address', () => {
+  it('no e-mail address appears anywhere in the app (all inquiries go to the form)', () => {
     const found = new Set<string>()
     for (const f of walk(join(repo, 'app'))) for (const m of readFileSync(f, 'utf8').matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}/g)) found.add(m[0])
-    expect([...found]).toEqual([PRIVACY_EMAIL])
+    expect([...found]).toEqual([])
   })
 })

@@ -41,6 +41,10 @@ async function afterLogin() {
   try {
     const [current, suspended] = await Promise.all([useRepo().myTeams(), useRepo().mySuspendedMemberships().catch(() => [])])
     if (request !== teamRequest) return
+    // No teams at all: if a revised terms version started while this tab was open, the server shows
+    // nothing until it is accepted. Go to the consent screen instead of showing an empty list.
+    if (!current.length && !suspended.length && await useConsent().redirectIfNeeded(route.fullPath)) return
+    if (request !== teamRequest) return
     stopped.value = suspended
     teams.value = current
     if (!current.length) {

@@ -14,6 +14,9 @@
 // after's migrations must be before's plus function-only migrations only (restore_app_data.template.sql c_fn_only);
 // then all 11 tables are compared with ALL their columns (nothing may differ: such a migration changes no data).
 // Migration lists are checked by ID and order, never by count; a schema change that is not function-only is an error.
+// Or: before latest (17-19) or consent, after consent (20 = 19 + 20261202000000_terms_consent, which adds two tables and
+// changes no app table): all 11 tables are compared in full as above; the two consent tables must be empty in the after
+// file when before is latest (their initial state), and identical in every column when both are consent.
 //
 // How rows are compared (all 9 Phase 4-B tables, none skipped):
 //   * rows are matched by the table's primary key (PRIMARY_KEYS below, = the production schema dump)
@@ -82,6 +85,11 @@ export const LATEST_ONLY = {
   team_join_tokens: { key: ['team_id'], columns: ['team_id', 'token', 'updated_at'] },
   team_member_blocks: { key: ['team_id', 'user_id'], columns: ['team_id', 'user_id', 'created_at'] },
 }
+/** The two tables only the consent schema has (20261202000000_terms_consent): primary keys and every column. */
+export const CONSENT_ONLY = {
+  terms_versions: { key: ['version'], columns: ['version', 'effective_at', 'created_at'] },
+  terms_consents: { key: ['user_id', 'terms_version'], columns: ['user_id', 'terms_version', 'accepted_at'] },
+}
 
 const TABLES = Object.keys(PHASE4B_COLUMNS)
 const keyOf = (t, r) => JSON.stringify(PRIMARY_KEYS[t].map((c) => r[c]))
@@ -108,7 +116,7 @@ export function compareBackups(before, after) {
   try { checkBackup(after) } catch (e) { errors.push(`after: ${e.message}`) }
   if (errors.length) return { same: false, lines: [], errors }
   const lists = migrationLists(readFileSync(join(HERE, 'restore_app_data.template.sql'), 'utf8'))
-  if (before.kind === 'latest') return compareLatest(before, after, lists)
+  if (before.kind === 'latest' || before.kind === 'consent') return compareLatest(before, after, lists)
   if (before.kind !== 'phase4b') errors.push(`before must be a phase4b or latest backup (got ${before.kind})`)
   if (!['phase4b', 'latest'].includes(after.kind)) errors.push(`after must be a phase4b or latest backup (got ${after.kind})`)
   if (!same(before.migrations, lists.phase4b)) errors.push(`before: ${before.migrations?.length} migrations, not the Phase 4-B list`)
@@ -170,20 +178,40 @@ export function compareBackups(before, after) {
 }
 
 /**
- * latest -> latest (around function-only migrations): every row of all 11 tables, every column, must be identical.
- * Refused (errors) when the after state is not before + function-only migrations, or a row has another shape.
+ * latest -> latest (around function-only migrations), latest -> consent, consent -> consent: every row of all 11 tables,
+ * every column, must be identical. Refused (errors) when the after state is not before + function-only migrations
+ * (+ the consent migration), when it goes backwards (consent -> latest), or a row has another shape.
+ * latest -> consent: the consent tables must be empty (initial state). consent -> consent: they are compared in full.
  */
 function compareLatest(before, after, lists) {
   const errors = []
-  if (after.kind !== 'latest') return { same: false, lines: [], errors: [`after must be a latest backup when before is latest (got ${after.kind})`] }
-  for (const [side, b] of [['before', before], ['after', after]]) {
-    if (!isAcceptedState(lists, 'latest', b.migrations)) errors.push(`${side}: ${b.migrations?.length} migrations, not a known latest state (by ID and order)`)
+  if (!['latest', 'consent'].includes(after.kind) || (before.kind === 'consent' && after.kind !== 'consent')) {
+    return { same: false, lines: [], errors: [before.kind === 'consent' ? `after must be a consent backup when before is consent (got ${after.kind})`
+      : `after must be a latest backup when before is latest (got ${after.kind}; or a consent backup)`] }
   }
-  const extra = errors.length ? null : functionOnlyExtension(lists, before.migrations, after.migrations)
+  for (const [side, b] of [['before', before], ['after', after]]) {
+    if (!isAcceptedState(lists, b.kind, b.migrations)) errors.push(`${side}: ${b.migrations?.length} migrations, not a known ${b.kind} state (by ID and order)`)
+  }
+  // consent after: strip the consent migration(s) first; what remains must be before (+ function-only migrations)
+  const toConsent = before.kind === 'latest' && after.kind === 'consent'
+  const afterLatest = after.kind === 'consent' ? after.migrations?.slice(0, after.migrations.length - lists.consent.length) : after.migrations
+  const beforeLatest = before.kind === 'consent' ? before.migrations?.slice(0, before.migrations.length - lists.consent.length) : before.migrations
+  const extra = errors.length ? null : functionOnlyExtension(lists, beforeLatest, afterLatest)
   if (!errors.length && !extra) errors.push('after is not before plus function-only migrations: the schemas are not comparable row by row')
   const spec = {
     ...Object.fromEntries(TABLES.map((t) => [t, { key: PRIMARY_KEYS[t], columns: [...PHASE4B_COLUMNS[t], ...(ADDED_COLUMNS[t] ?? [])] }])),
     ...LATEST_ONLY,
+    ...(before.kind === 'consent' ? CONSENT_ONLY : {}),
+  }
+  if (toConsent) {   // shape of the new tables in the after file
+    for (const [t, { columns }] of Object.entries(CONSENT_ONLY)) {
+      const bad = new Set()
+      for (const r of after[t]) {
+        for (const c of columns) if (!(c in r)) bad.add(`after ${t}: column ${c} is missing`)
+        for (const c of Object.keys(r)) if (!columns.includes(c)) bad.add(`after ${t}: unexpected column ${c}`)
+      }
+      errors.push(...bad)
+    }
   }
   const rowKey = (t, r) => JSON.stringify(spec[t].key.map((c) => r[c]))
   for (const [t, { columns }] of Object.entries(spec)) {
@@ -217,9 +245,15 @@ function compareLatest(before, after, lists) {
     lines.push(`${t.padEnd(22)} rows ${b.size} -> ${a.size} | added ${added} | removed ${removed} | changed ${changed}` +
       (changedCols.size ? ` (columns: ${[...changedCols].join(', ')})` : ''))
   }
-  lines.push(`migrations             ${before.migrations.length} -> ${after.migrations.length} (latest; function-only: ${extra.length ? extra.join(', ') : 'none'})`)
+  lines.push(`migrations             ${before.migrations.length} -> ${after.migrations.length} (${before.kind === 'latest' && after.kind === 'latest' ? 'latest' : `${before.kind} -> ${after.kind}`}; function-only: ${extra.length ? extra.join(', ') : 'none'}${toConsent ? `; consent: ${lists.consent.join(', ')}` : ''})`)
   if (before.auth_users_count !== after.auth_users_count) diff++
   lines.push(`auth users             ${before.auth_users_count} -> ${after.auth_users_count}`)
+  if (toConsent) {
+    for (const t of Object.keys(CONSENT_ONLY)) {
+      if (after[t].length) diff++
+      lines.push(`initial ${t}: ${after[t].length} row(s) (expected 0)`)
+    }
+  }
   return { same: diff === 0, lines, errors: [] }
 }
 

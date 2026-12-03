@@ -3,7 +3,12 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { addUser, applyMigration, asUser, createDb, joinTeamAs, migrationFiles, type Db } from './setup'
+import { addUser, applyMigration, asUser, createDb as createDbAll, joinTeamAs, migrationFiles as allMigrationFiles, type Db } from './setup'
+// These tests cover the Phase 4-B and latest (17-19) states. The consent state (20 = + 20261202000000) is covered by
+// backupConsent.test.ts, so here the database never goes past 19.
+const CONSENT = '20261202000000'
+const migrationFiles = () => allMigrationFiles().filter((f) => f < CONSENT)
+const createDb = (o: { before?: string } = {}) => createDbAll({ before: o.before && o.before < CONSENT ? o.before : CONSENT })
 // @ts-expect-error plain ESM script without type declarations
 import { acceptedStates, buildRestoreSql, checkBackup, functionOnlyExtension, isAcceptedState, migrationLists, parseBackup } from '../../scripts/ops/build-restore-sql.mjs'
 

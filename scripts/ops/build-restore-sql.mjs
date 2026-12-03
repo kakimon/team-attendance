@@ -1,5 +1,5 @@
 // Builds the method-A restore SQL from restore_app_data.template.sql + a backup JSON
-// (output of backup_tables.sql / backup_tables_latest.sql). The backup is embedded in the output.
+// (output of backup_tables.sql / backup_tables_latest.sql / backup_tables_consent.sql). The backup is embedded in the output.
 //
 //   node scripts/ops/build-restore-sql.mjs <tables.json> <out.sql> plan   [--expect-sha256 <hex>] [--scope missing-teams|all]
 //   node scripts/ops/build-restore-sql.mjs <tables.json> <out.sql> commit --expect-sha256 <hex> --expect-missing-teams <N> [--scope ...]
@@ -17,6 +17,7 @@ const KINDS = {
     'team_owner_transfers', 'account_deletions'],
 }
 KINDS.latest = [...KINDS.phase4b, 'team_join_tokens', 'team_member_blocks']
+KINDS.consent = [...KINDS.latest, 'terms_versions', 'terms_consents']   // after 20261202000000_terms_consent
 const META = ['format', 'kind', 'taken_at', 'migrations', 'auth_users_count', 'counts']
 
 /** Accepts the backup object itself or the CLI output ([{backup}] or {rows:[{backup}]}, backup possibly as a string). */
@@ -43,7 +44,7 @@ function safeJson(text) {
 /** The same shape checks the SQL makes, done early so a wrong file is refused before anything runs. */
 export function checkBackup(b) {
   if (!b || typeof b !== 'object' || Array.isArray(b)) throw new Error('backup is not a JSON object')
-  if (b.format !== 3) throw new Error('unsupported backup format (expected 3: taken with backup_tables.sql / backup_tables_latest.sql)')
+  if (b.format !== 3) throw new Error('unsupported backup format (expected 3: taken with backup_tables*.sql)')
   const tables = KINDS[b.kind]
   if (!tables) throw new Error('unknown backup kind')
   for (const k of Object.keys(b)) if (!META.includes(k) && !tables.includes(k)) throw new Error('unexpected key in the backup')
@@ -90,20 +91,23 @@ export function gitRepoOf(path) {
 /**
  * The exact migration lists the restore SQL accepts (single source: the template).
  * functionOnly = the tail of `latest` that changes functions only (no table / column / data).
+ * consent = the migrations after the full `latest` that add the consent tables (kind consent = latest + consent).
  */
 export function migrationLists(template) {
-  const m = [...template.matchAll(/c_(4b|latest|fn_only)\s+text\[\] := array\[([^\]]+)\]/g)]
+  const m = [...template.matchAll(/c_(4b|latest|fn_only|consent)\s+text\[\] := array\[([^\]]+)\]/g)]
   const get = (k) => m.find((x) => x[1] === k)?.[2].match(/\d{14}/g) ?? []
-  return { phase4b: get('4b'), latest: get('latest'), functionOnly: get('fn_only') }
+  return { phase4b: get('4b'), latest: get('latest'), functionOnly: get('fn_only'), consent: get('consent') }
 }
 
 /**
  * Every accepted migration list of a kind, by ID and order (never by count):
  * phase4b = the 4-B list; latest = the full latest list, or it without a tail of function-only migrations
- * (today: 17, 18 with 20261124000000, 19 with 20261126000000 too). Throws when the template is inconsistent.
+ * (today: 17, 18 with 20261124000000, 19 with 20261126000000 too); consent = the full latest list + the consent list
+ * (today 20). Throws when the template is inconsistent.
  */
 export function acceptedStates(lists, kind) {
   if (kind === 'phase4b') return [lists.phase4b]
+  if (kind === 'consent') return lists.consent?.length ? [[...lists.latest, ...lists.consent]] : []
   if (kind !== 'latest') return []
   const { latest, functionOnly } = lists
   if (JSON.stringify(latest.slice(latest.length - functionOnly.length)) !== JSON.stringify(functionOnly)) {

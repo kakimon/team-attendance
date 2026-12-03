@@ -407,6 +407,14 @@ export function createMockRepo(uid: () => string, userName: () => string, loginA
       return { users: MOCK_USERS.length, teams: db.teams.length, answers: db.attendance.length, counted_at: new Date().toISOString() }
     },
 
+    // Demo: no terms version is in force (the consent screen is checked against local Supabase).
+    async consentStatus() {
+      return { current_version: null, accepted: true, accepted_at: null, previous_version: null }
+    },
+    async acceptTerms() {
+      throw new RepoError('terms_version_mismatch')
+    },
+
     async listChildInvitations(playerId) {
       if (!isGuardian(playerId)) return []
       return db.invitations.filter((i) => i.player_id === playerId)

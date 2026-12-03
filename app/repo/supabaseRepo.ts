@@ -2,7 +2,7 @@
 // Writes = RPC only (SECURITY DEFINER functions with explicit checks).
 import {
   ERROR_CODES, RepoError,
-  type AcceptResult, type BlockedMember, type ChildInvitation, type InvitationPreview, type ServiceStats, type DetachResult, type JoinLink, type JoinPreview, type JoinResult,
+  type AcceptResult, type BlockedMember, type ConsentStatus, type ChildInvitation, type InvitationPreview, type ServiceStats, type DetachResult, type JoinLink, type JoinPreview, type JoinResult,
   type LeavePreview, type LeaveCleanupPreview, type SuspendedLeavePreview, type SuspendedLeaveResult, type SuspendedMembership, type MemberImpact, type RegisterSelfResult, type TeamMember, type Attendance, type DeletionPreview, type Member, type OwnerTransfers, type Player, type Repo,
   type Role, type Team, type TeamEvent, type TransferResponse,
 } from '../utils/types'
@@ -37,6 +37,13 @@ function unwrap<T>(r: Res): T {
 const missingSelfColumns = (m: string) => /(is_self|self_user_id)/.test(m) && /(does not exist|could not find|schema cache)/i.test(m)
 /** The RPC does not exist on this database (PostgREST: "Could not find the function ..."). */
 const missingFunction = (fn: string, m: string) => m.includes(fn) && /(could not find|not found|does not exist)/i.test(m)
+
+const toConsent = (c: Record<string, unknown>): ConsentStatus => ({
+  current_version: typeof c.current_version === 'string' ? c.current_version : null,
+  accepted: c.accepted === true,
+  accepted_at: typeof c.accepted_at === 'string' ? c.accepted_at : null,
+  previous_version: typeof c.previous_version === 'string' ? c.previous_version : null,
+})
 
 /** Show events from this long ago (so "today" stays visible). */
 const PAST_MS = 24 * 3600_000
@@ -271,6 +278,19 @@ export function createSupabaseRepo(db: DbClient, uid: () => string, invoke?: Inv
       if (r.error && (r.error.code === 'PGRST202' || missingFunction('service_stats', r.error.message))) return null
       const s = unwrap<ServiceStats>(r)
       return { users: Number(s.users), teams: Number(s.teams), answers: Number(s.answers), counted_at: String(s.counted_at) }
+    },
+
+    async consentStatus() {
+      const r = await db.rpc('consent_status')
+      // A database without the consent feature has no gate either: nothing to accept.
+      if (r.error && (r.error.code === 'PGRST202' || missingFunction('consent_status', r.error.message))) {
+        return { current_version: null, accepted: true, accepted_at: null, previous_version: null }
+      }
+      return toConsent(unwrap<Record<string, unknown>>(r))
+    },
+
+    async acceptTerms(version) {
+      return toConsent(unwrap<Record<string, unknown>>(await db.rpc('accept_terms', { p_version: version })))
     },
 
     async listChildInvitations(playerId) {

@@ -39,7 +39,8 @@ begin
    where c.contype = 'f' and c.confrelid = 'auth.users'::regclass and c.connamespace in ('public'::regnamespace, 'private'::regnamespace)
      and c.conrelid is distinct from to_regclass('private.rate_events')    -- Phase 5-B U1, checked separately below
      and not (c.conrelid = 'public.players'::regclass and a.attname = 'self_user_id')   -- Phase 5-B D3.5, below
-     and c.conrelid is distinct from to_regclass('private.team_member_blocks');          -- Phase 5-B U4, below
+     and c.conrelid is distinct from to_regclass('private.team_member_blocks')           -- Phase 5-B U4, below
+     and c.conrelid is distinct from to_regclass('private.terms_consents');              -- terms consent, below
   if seen <> 'account_deletions.user_id=c attendance.updated_by=n events.created_by=n events.deleted_by=n events.updated_by=n guardian_invitations.created_by=c guardian_invitations.used_by=n player_guardians.user_id=c players.archived_by=n players.created_by=a players.updated_by=n team_members.user_id=c team_owner_transfers.from_user=c team_owner_transfers.to_user=c teams.created_by=a' then
     bad := bad + 1; out := out || E'\n[schema] ★ foreign keys differ from the design';
   else out := out || E'\n[schema] foreign keys to auth.users match the design (15 incl. new tables)'; end if;
@@ -76,6 +77,18 @@ begin
     if u1 is distinct from 'user_id=c/notnull' then
       bad := bad + 1; out := out || E'\n[schema] ★ U4 team_member_blocks foreign key differs from the design';
     else out := out || E'\n[schema] U4 member removal: applied, team_member_blocks.user_id -> auth.users ON DELETE CASCADE (ok)'; end if;
+  end if;
+  -- Terms consent (20261202000000) may or may not be applied: both are normal. When applied, its
+  -- consent table must have exactly one FK to auth.users: user_id, NOT NULL, ON DELETE CASCADE.
+  if to_regclass('private.terms_consents') is null then
+    out := out || E'\n[schema] terms consent: not applied (ok)';
+  else
+    select string_agg(a.attname || '=' || c.confdeltype::text || '/' || case when a.attnotnull then 'notnull' else 'null' end, ' ' order by a.attname) into u1
+      from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+     where c.contype = 'f' and c.confrelid = 'auth.users'::regclass and c.conrelid = 'private.terms_consents'::regclass;
+    if u1 is distinct from 'user_id=c/notnull' then
+      bad := bad + 1; out := out || E'\n[schema] ★ terms_consents foreign key differs from the design';
+    else out := out || E'\n[schema] terms consent: applied, terms_consents.user_id -> auth.users ON DELETE CASCADE (ok)'; end if;
   end if;
 
   -- ---------- pick existing accounts and their latest existing sessions (ids stay inside)

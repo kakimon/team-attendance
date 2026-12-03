@@ -34,6 +34,10 @@
 --   (today 19 = after 20261126000000 as well). Anything else (an unknown ID, a gap, another order) is refused. A latest backup restores into the same state,
 --   or into a later state whose extra migrations are all in c_fn_only (the tables are identical); never into an
 --   earlier one.
+--   consent = c_latest followed by c_consent (20261202000000_terms_consent: adds private.terms_versions / terms_consents;
+--   the 11 app tables are unchanged). A consent backup (backup_tables_consent.sql) restores only into the consent state;
+--   a latest backup also restores into it (its consent tables are then left as they are). Consent records are restored
+--   only for users that still exist in Auth (a deleted account's consent never comes back) and are not being deleted.
 --   * Messages contain counts only: never names, e-mails, ids or tokens.
 --   * Run as the database owner (Supabase CLI / SQL editor), never through the app's API.
 -- =============================================================
@@ -51,6 +55,8 @@ declare
   -- the tail of c_latest that changes functions only (no table / column / data): an earlier latest state is
   -- c_latest without some of these, from the end
   c_fn_only text[] := array['20261124000000','20261126000000'];
+  -- after the full c_latest: the consent migration (adds the two terms tables only; no app table changes)
+  c_consent text[] := array['20261202000000'];
   c_meta   text[] := array['format','kind','taken_at','migrations','auth_users_count','counts'];
   v_db text[]; v_target text; v_kind text; v_tables text[];
   v_bm text[]; v_cut int;
@@ -84,26 +90,32 @@ begin
   for v_cut in 0 .. cardinality(c_fn_only) loop
     if v_target is null and v_db = c_latest[1 : cardinality(c_latest) - v_cut] then v_target := 'latest'; end if;
   end loop;
+  if v_target is null and v_db = c_latest || c_consent then v_target := 'consent'; end if;
   if v_target is null then
-    raise exception 'restore_aborted: the database is neither Phase 4-B (6 migrations) nor a known latest state (% to % migrations, by ID and order): % applied',
-      cardinality(c_latest) - cardinality(c_fn_only), cardinality(c_latest), cardinality(v_db);
+    raise exception 'restore_aborted: the database is neither Phase 4-B (6 migrations) nor the consent state (% migrations) nor a known latest state (% to % migrations, by ID and order): % applied',
+      cardinality(c_latest) + cardinality(c_consent), cardinality(c_latest) - cardinality(c_fn_only), cardinality(c_latest), cardinality(v_db);
   end if;
   if to_regclass('public.team_owner_transfers') is null or to_regclass('private.account_deletions') is null
-     or (to_regclass('private.team_join_tokens') is not null) <> (v_target = 'latest')
-     or (to_regclass('private.team_member_blocks') is not null) <> (v_target = 'latest')
-     or exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'players' and column_name = 'is_self') <> (v_target = 'latest')
-     or exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'team_members' and column_name = 'suspended_at') <> (v_target = 'latest')
+     or (to_regclass('private.team_join_tokens') is not null) <> (v_target in ('latest', 'consent'))
+     or (to_regclass('private.team_member_blocks') is not null) <> (v_target in ('latest', 'consent'))
+     or exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'players' and column_name = 'is_self') <> (v_target in ('latest', 'consent'))
+     or exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'team_members' and column_name = 'suspended_at') <> (v_target in ('latest', 'consent'))
      -- each function-only migration adds a function: present exactly when that migration is recorded
      or (to_regprocedure('public.preview_guardian_invitation(text)') is not null) <> ('20261124000000' = any (v_db))
-     or (to_regprocedure('public.service_stats()') is not null) <> ('20261126000000' = any (v_db)) then
+     or (to_regprocedure('public.service_stats()') is not null) <> ('20261126000000' = any (v_db))
+     or (to_regclass('private.terms_versions') is not null) <> (v_target = 'consent')
+     or (to_regclass('private.terms_consents') is not null) <> (v_target = 'consent') then
     raise exception 'restore_aborted: the database structure does not match its migration history (%)', v_target;
   end if;
 
   -- no app write may happen between the checks and the end (reads stay possible)
   lock table public.teams, public.team_members, public.players, public.player_guardians, public.events, public.attendance,
              public.guardian_invitations, public.team_owner_transfers, private.account_deletions in share row exclusive mode;
-  if v_target = 'latest' then
+  if v_target in ('latest', 'consent') then
     execute 'lock table private.team_join_tokens, private.team_member_blocks in share row exclusive mode';
+  end if;
+  if v_target = 'consent' then
+    execute 'lock table private.terms_versions, private.terms_consents in share row exclusive mode';
   end if;
 
   -- ---------------------------------------------------------------
@@ -113,7 +125,7 @@ begin
     raise exception 'restore_aborted: unsupported backup format (expected format 3 from backup_tables*.sql)';
   end if;
   v_kind := b ->> 'kind';
-  if v_kind is null or v_kind not in ('phase4b', 'latest') then
+  if v_kind is null or v_kind not in ('phase4b', 'latest', 'consent') then
     raise exception 'restore_aborted: unknown backup kind';
   end if;
   if jsonb_typeof(b -> 'migrations') is distinct from 'array'
@@ -128,8 +140,15 @@ begin
                                         where v_bm = c_latest[1 : cardinality(c_latest) - g.cut]) then
     raise exception 'restore_aborted: the backup''s migration list does not match its kind (%): taken with the wrong backup file?', v_kind;
   end if;
-  if v_kind = 'latest' and v_target = 'phase4b' then
+  if v_kind = 'consent' and v_bm is distinct from c_latest || c_consent then
+    raise exception 'restore_aborted: the backup''s migration list does not match its kind (%): taken with the wrong backup file?', v_kind;
+  end if;
+  if v_kind <> 'phase4b' and v_target = 'phase4b' then
     raise exception 'restore_aborted: a latest-schema backup cannot be restored into a Phase 4-B database';
+  end if;
+  if v_kind = 'consent' and v_target <> 'consent' then
+    raise exception 'restore_aborted: the backup was taken on a later schema (% migrations) than this database (%): apply the missing migrations first',
+      cardinality(v_bm), cardinality(v_db);
   end if;
   -- latest -> latest: same state, or the database is later by function-only migrations; never an older database
   if v_kind = 'latest' and v_target = 'latest' and cardinality(v_bm) > cardinality(v_db) then
@@ -138,7 +157,8 @@ begin
   end if;
   v_tables := array['teams','team_members','players','player_guardians','events','attendance','guardian_invitations',
                     'team_owner_transfers','account_deletions']
-              || case when v_kind = 'latest' then array['team_join_tokens','team_member_blocks'] else '{}'::text[] end;
+              || case when v_kind in ('latest', 'consent') then array['team_join_tokens','team_member_blocks'] else '{}'::text[] end
+              || case when v_kind = 'consent' then array['terms_versions','terms_consents'] else '{}'::text[] end;
   for k in select jsonb_object_keys(b) loop
     if not (k = any (c_meta) or k = any (v_tables)) then
       raise exception 'restore_aborted: unexpected key in the backup';
@@ -164,14 +184,14 @@ begin
                           or exists (select 1 from jsonb_array_elements(b -> 'team_members') e where e.value ? 'suspended_at' or e.value ? 'access_revision')) then
     raise exception 'restore_aborted: a Phase 4-B backup carries columns of a later schema';
   end if;
-  if v_kind = 'latest' and (exists (select 1 from jsonb_array_elements(b -> 'players') e where not (e.value ? 'is_self' and e.value ? 'self_user_id'))
+  if v_kind in ('latest', 'consent') and (exists (select 1 from jsonb_array_elements(b -> 'players') e where not (e.value ? 'is_self' and e.value ? 'self_user_id'))
                          or exists (select 1 from jsonb_array_elements(b -> 'team_members') e where not (e.value ? 'suspended_at' and e.value ? 'access_revision'))) then
     raise exception 'restore_aborted: a latest backup lacks columns of the latest schema';
   end if;
 
   -- typed copies of the backup (4-B rows are read with the 4-B columns only, so they also fit the latest tables)
   create temp table bk_teams on commit drop as select * from jsonb_populate_recordset(null::public.teams, b -> 'teams');
-  if v_kind = 'latest' then
+  if v_kind in ('latest', 'consent') then
     create temp table bk_members on commit drop as select * from jsonb_populate_recordset(null::public.team_members, b -> 'team_members');
     create temp table bk_players on commit drop as select * from jsonb_populate_recordset(null::public.players, b -> 'players');
     create temp table bk_tokens  on commit drop as select * from jsonb_populate_recordset(null::private.team_join_tokens, b -> 'team_join_tokens');
@@ -189,6 +209,10 @@ begin
   create temp table bk_invitations on commit drop as select * from jsonb_populate_recordset(null::public.guardian_invitations, b -> 'guardian_invitations');
   create temp table bk_transfers   on commit drop as select * from jsonb_populate_recordset(null::public.team_owner_transfers, b -> 'team_owner_transfers');
   create temp table bk_deletions   on commit drop as select * from jsonb_populate_recordset(null::private.account_deletions, b -> 'account_deletions');
+  if v_kind = 'consent' then
+    create temp table bk_versions on commit drop as select * from jsonb_populate_recordset(null::private.terms_versions, b -> 'terms_versions');
+    create temp table bk_consents on commit drop as select * from jsonb_populate_recordset(null::private.terms_consents, b -> 'terms_consents');
+  end if;
 
   -- table name, temp copy, real table, primary key
   v_cfg := jsonb_build_array(
@@ -201,9 +225,12 @@ begin
     jsonb_build_array('guardian_invitations', 'bk_invitations', 'public.guardian_invitations', 'id'),
     jsonb_build_array('team_owner_transfers', 'bk_transfers', 'public.team_owner_transfers', 'team_id'),
     jsonb_build_array('account_deletions', 'bk_deletions', 'private.account_deletions', 'user_id'))
-    || case when v_kind = 'latest' then jsonb_build_array(
+    || case when v_kind in ('latest', 'consent') then jsonb_build_array(
     jsonb_build_array('team_join_tokens', 'bk_tokens', 'private.team_join_tokens', 'team_id'),
-    jsonb_build_array('team_member_blocks', 'bk_blocks', 'private.team_member_blocks', 'team_id, user_id')) else '[]'::jsonb end;
+    jsonb_build_array('team_member_blocks', 'bk_blocks', 'private.team_member_blocks', 'team_id, user_id')) else '[]'::jsonb end
+    || case when v_kind = 'consent' then jsonb_build_array(
+    jsonb_build_array('terms_versions', 'bk_versions', 'private.terms_versions', 'version'),
+    jsonb_build_array('terms_consents', 'bk_consents', 'private.terms_consents', 'user_id, terms_version')) else '[]'::jsonb end;
 
   -- no row without its key, no key twice
   for i in 0 .. jsonb_array_length(v_cfg) - 1 loop
@@ -224,7 +251,7 @@ begin
       from unnest(v_tables) tn
       cross join lateral jsonb_array_elements(b -> tn) e
       cross join unnest(array['user_id','created_by','updated_by','deleted_by','archived_by','used_by','self_user_id','from_user','to_user']) c
-     where e.value ? c and e.value ->> c is not null) u
+     where e.value ? c and e.value ->> c is not null and tn <> 'terms_consents') u
    where not exists (select 1 from auth.users a where a.id = u.uid::uuid);
   if v_missing > 0 then
     raise exception 'restore_aborted: % Auth user(s) referenced by the backup no longer exist; nothing was changed (method A restores no Auth users)', v_missing;
@@ -260,12 +287,25 @@ begin
   create temp table ins_transfers on commit drop as select * from bk_transfers where team_id in (select id from rt);
   create temp table ins_deletions on commit drop as
     select * from bk_deletions b1 where not exists (select 1 from private.account_deletions d where d.user_id = b1.user_id);
-  if v_kind = 'latest' then
+  if v_kind in ('latest', 'consent') then
     create temp table ins_tokens on commit drop as select * from bk_tokens where team_id in (select id from rt);
     create temp table ins_blocks on commit drop as select * from bk_blocks where team_id in (select id from rt);
     if exists (select 1 from rt where id not in (select team_id from bk_tokens)) then
       raise exception 'restore_aborted: the backup has a team without its join-token row (inconsistent backup)';
     end if;
+  end if;
+  if v_kind = 'consent' then
+    -- versions: only those missing now (a version changed after the backup, e.g. postponed, is counted, never changed)
+    create temp table ins_versions on commit drop as
+      select * from bk_versions b1 where not exists (select 1 from private.terms_versions d where d.version = b1.version);
+    -- consents: missing ones of users that still exist in Auth and are not being deleted (any scope: they are per user)
+    create temp table ins_consents on commit drop as
+      select * from bk_consents b1
+       where not exists (select 1 from private.terms_consents d where d.user_id = b1.user_id and d.terms_version = b1.terms_version)
+         and exists (select 1 from auth.users a where a.id = b1.user_id)
+         and b1.user_id not in (select user_id from private.account_deletions union all select user_id from bk_deletions)
+         and (exists (select 1 from private.terms_versions d where d.version = b1.terms_version)
+              or b1.terms_version in (select version from ins_versions));
   end if;
 
   -- changes inside EXISTING teams that may have been made on purpose after the backup
@@ -286,7 +326,7 @@ begin
   select count(*) into n from bk_transfers b1 where b1.team_id in (select id from et)
      and not exists (select 1 from public.team_owner_transfers d where d.team_id = b1.team_id) and b1.expires_at > now();
   if n > 0 then v_conf := v_conf || format(' valid_owner_handovers=%s', n); end if;
-  if v_kind = 'latest' then
+  if v_kind in ('latest', 'consent') then
     select count(*) into n from bk_blocks b1 where b1.team_id in (select id from et)
        and not exists (select 1 from private.team_member_blocks d where d.team_id = b1.team_id and d.user_id = b1.user_id);
     if n > 0 then v_conf := v_conf || format(' rejoin_blocks=%s', n); end if;
@@ -308,9 +348,14 @@ begin
      or exists (select 1 from ins_invitations i join public.guardian_invitations g on g.token_hash = i.token_hash and g.id <> i.id) then
     raise exception 'restore_aborted: a share token or invitation token of the backup is already used by another row';
   end if;
-  if v_kind = 'latest' then   -- (nested: the temp table only exists for a latest backup)
+  if v_kind in ('latest', 'consent') then   -- (nested: the temp table only exists for a latest backup)
     if exists (select 1 from ins_tokens i join private.team_join_tokens j on j.token = i.token where j.team_id <> i.team_id) then
       raise exception 'restore_aborted: a join token of the backup is already used by another team';
+    end if;
+  end if;
+  if v_kind = 'consent' then
+    if exists (select 1 from ins_versions i join private.terms_versions v on v.effective_at = i.effective_at) then
+      raise exception 'restore_aborted: a terms version of the backup has the same effective time as another version now';
     end if;
   end if;
   select count(*) into n from rt;
@@ -333,7 +378,8 @@ begin
     execute format('select count(*) from %I', 'ins_' || case v_cfg -> i ->> 0
       when 'team_members' then 'members' when 'player_guardians' then 'guardians' when 'guardian_invitations' then 'invitations'
       when 'team_owner_transfers' then 'transfers' when 'account_deletions' then 'deletions' when 'team_join_tokens' then 'tokens'
-      when 'team_member_blocks' then 'blocks' else v_cfg -> i ->> 0 end) into x;
+      when 'team_member_blocks' then 'blocks' when 'terms_versions' then 'versions' when 'terms_consents' then 'consents'
+      else v_cfg -> i ->> 0 end) into x;
     v_rep := v_rep || format(E'\n%s: backup %s | present %s (differs %s) | restore %s | left out %s',
       v_cfg -> i ->> 0, jsonb_array_length(b -> (v_cfg -> i ->> 0)), n, m, x, jsonb_array_length(b -> (v_cfg -> i ->> 0)) - n - x);
   end loop;
@@ -347,8 +393,8 @@ begin
   insert into public.teams select * from ins_teams on conflict do nothing;
   get diagnostics n = row_count;
   if n <> (select count(*) from ins_teams) then raise exception 'restore_aborted: teams changed during the restore'; end if;
-  if v_target = 'latest' then
-    if v_kind = 'latest' then
+  if v_target in ('latest', 'consent') then
+    if v_kind in ('latest', 'consent') then
       -- the trigger just gave every restored team a NEW token: put the backed-up one (or the stopped state) back
       delete from private.team_join_tokens where team_id in (select id from rt);
       insert into private.team_join_tokens select * from ins_tokens;
@@ -356,7 +402,7 @@ begin
       select count(*) into v_new_tokens from private.team_join_tokens where team_id in (select id from rt);
     end if;
   end if;
-  if v_kind = 'latest' then
+  if v_kind in ('latest', 'consent') then
     insert into public.team_members select * from ins_members on conflict do nothing;
   else
     insert into public.team_members (team_id, user_id, role, display_name, joined_at)
@@ -364,7 +410,7 @@ begin
   end if;
   get diagnostics n = row_count;
   if n <> (select count(*) from ins_members) then raise exception 'restore_aborted: memberships changed during the restore'; end if;
-  if v_kind = 'latest' then
+  if v_kind in ('latest', 'consent') then
     insert into public.players select * from ins_players on conflict do nothing;
   else
     insert into public.players (id, team_id, name, normalized_name, note, created_by, created_at, archived_at, updated_at, updated_by, archived_by)
@@ -387,10 +433,18 @@ begin
   insert into public.team_owner_transfers select * from ins_transfers on conflict do nothing;
   get diagnostics n = row_count;
   if n <> (select count(*) from ins_transfers) then raise exception 'restore_aborted: owner hand-overs changed during the restore'; end if;
-  if v_kind = 'latest' then
+  if v_kind in ('latest', 'consent') then
     insert into private.team_member_blocks select * from ins_blocks on conflict do nothing;
     get diagnostics n = row_count;
     if n <> (select count(*) from ins_blocks) then raise exception 'restore_aborted: re-join blocks changed during the restore'; end if;
+  end if;
+  if v_kind = 'consent' then
+    insert into private.terms_versions select * from ins_versions on conflict do nothing;
+    get diagnostics n = row_count;
+    if n <> (select count(*) from ins_versions) then raise exception 'restore_aborted: terms versions changed during the restore'; end if;
+    insert into private.terms_consents select * from ins_consents on conflict do nothing;
+    get diagnostics n = row_count;
+    if n <> (select count(*) from ins_consents) then raise exception 'restore_aborted: consent records changed during the restore'; end if;
   end if;
   -- last: a deletion-state row makes the triggers refuse new memberships of that user
   insert into private.account_deletions select * from ins_deletions on conflict do nothing;
@@ -420,7 +474,7 @@ begin
   if has_table_privilege('anon', 'private.account_deletions', 'select') or has_table_privilege('authenticated', 'private.account_deletions', 'select') then
     v_post := v_post || ' deletion_records_readable_by_app_users';
   end if;
-  if v_target = 'latest' then
+  if v_target in ('latest', 'consent') then
     execute $q$select count(*) from public.team_members m join private.team_member_blocks k on k.team_id = m.team_id and k.user_id = m.user_id$q$ into n;
     if n > 0 then v_post := v_post || format(' blocked_users_with_membership=%s', n); end if;
     execute $q$select count(*) from public.teams t1 where not exists (select 1 from private.team_join_tokens j where j.team_id = t1.id)$q$ into n;
@@ -433,6 +487,14 @@ begin
        or has_function_privilege('authenticated', 'public.get_team_by_share_token(text)', 'execute') then
       v_post := v_post || ' legacy_join_reopened';
     end if;
+  end if;
+  if v_target = 'consent' then
+    execute $q$select count(*) from pg_class c where c.oid in ('private.terms_versions'::regclass, 'private.terms_consents'::regclass)
+                and (not c.relrowsecurity or has_table_privilege('anon', c.oid, 'select,insert,update,delete')
+                     or has_table_privilege('authenticated', c.oid, 'select,insert,update,delete'))$q$ into n;
+    if n > 0 then v_post := v_post || format(' consent_tables_open=%s', n); end if;
+    execute $q$select count(*) from private.terms_consents c where not exists (select 1 from auth.users a where a.id = c.user_id)$q$ into n;
+    if n > 0 then v_post := v_post || format(' consents_without_auth_user=%s', n); end if;
   end if;
   v_rep := v_rep || E'\nnew join tokens (4-B backup into the latest schema: the old share links never had one): ' || v_new_tokens
                  || E'\npost-checks: ' || case when v_post = '' then 'ok' else trim(v_post) end;

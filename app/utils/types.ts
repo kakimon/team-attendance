@@ -120,6 +120,18 @@ export type InvitationPreview =
  */
 export interface ServiceStats { users: number; teams: number; answers: number; counted_at: string }
 
+/**
+ * Consent to the terms (public.consent_status). current_version null = no version in force (or a
+ * database without the consent feature): nothing to accept. previous_version = an earlier version
+ * this user accepted (the screen then says the terms were revised).
+ */
+export interface ConsentStatus {
+  current_version: string | null
+  accepted: boolean
+  accepted_at: string | null
+  previous_version: string | null
+}
+
 /** A family invitation of one registration, as its guardians see it (never the token). */
 export interface ChildInvitation {
   id: string
@@ -213,6 +225,10 @@ export interface Repo {
   previewInvitation(token: string): Promise<InvitationPreview | null>
   /** Logged-out top page: three public counts. null = this database has no service_stats yet. */
   serviceStats(): Promise<ServiceStats | null>
+  /** Logged-in user's consent to the current terms version. */
+  consentStatus(): Promise<ConsentStatus>
+  /** Accept the version shown on screen (refused with terms_version_mismatch when it is not current). */
+  acceptTerms(version: string): Promise<ConsentStatus>
   /** Guardians of the registration only (RLS). Newest first. */
   listChildInvitations(playerId: string): Promise<ChildInvitation[]>
   /** Guardians only. Used / revoked invitations are left as they are (no error). */
@@ -241,7 +257,7 @@ export const ERROR_CODES = [
   'sole_guardian_children', 'cannot_remove_owner', 'member_not_found', 'owner_cannot_leave', 'not_member',
   'team_has_members', 'confirm_mismatch',
   'leave_confirmation_stale', 'member_data_confirmation_required', 'team_access_suspended', 'not_suspended',
-  'display_name_too_long',
+  'display_name_too_long', 'terms_not_accepted', 'terms_version_mismatch',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number] | 'unknown'
 
@@ -296,6 +312,8 @@ export const ERROR_MESSAGE: Record<ErrorCode, string> = {
   member_data_confirmation_required: 'このメンバーには本人登録があるため、除外できません。代わりに「アクセス停止」を使ってください（登録は本人が確認して整理できます）。',
   team_access_suspended: 'このチームへのアクセスは、オーナーによって停止されています。',
   not_suspended: 'このチームへのアクセスは停止されていません（解除された可能性があります）。チーム一覧から開き直してください。',
+  terms_not_accepted: '利用規約への同意が必要です。画面を再読み込みして、同意の画面に進んでください。',
+  terms_version_mismatch: '利用規約が更新されました。最新の内容を確認してから、もう一度同意してください。',
   unknown: 'エラーが発生しました。通信状況を確認して、もう一度お試しください。',
 }
 

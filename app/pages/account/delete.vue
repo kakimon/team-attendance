@@ -178,7 +178,7 @@ const minutes = computed(() => Math.max(1, Math.ceil(secondsLeft.value / 60)))
               <li class="flex gap-2"><span class="text-error">●</span>あなたのログイン情報と、チームでの表示名</li>
               <li v-for="c in pv.children_to_delete" :key="c.player_id" class="flex gap-2">
                 <span class="text-error">●</span>
-                <span>「<b>{{ c.name }}</b>」（{{ c.team_name }}）と出欠 {{ c.answers }} 件<br>
+                <span>「<b>{{ c.name }}</b>」<template v-if="c.team_name">（{{ c.team_name }}）</template>と出欠 {{ c.answers }} 件<br>
                   <span class="text-xs text-base-content/60">あなた本人の登録か、出欠を回答できるのがあなただけのため</span></span>
               </li>
               <li v-for="t in pv.teams_to_close" :key="t.team_id" class="flex gap-2">
@@ -194,7 +194,7 @@ const minutes = computed(() => Math.max(1, Math.ceil(secondsLeft.value / 60)))
             <ul class="space-y-2 text-sm">
               <li v-for="c in pv.children_kept_by_family" :key="c.player_id" class="flex gap-2">
                 <span class="text-success">●</span>
-                <span>「<b>{{ c.name }}</b>」（{{ c.team_name }}）と出欠<br>
+                <span>「<b>{{ c.name }}</b>」<template v-if="c.team_name">（{{ c.team_name }}）</template>と出欠<br>
                   <span class="text-xs text-base-content/60">ほかにも回答できる人（家族など）がいるため残ります。あなたは回答できる人から外れます。</span></span>
               </li>
               <li v-for="t in pv.teams_to_leave" :key="t.team_id" class="flex gap-2">

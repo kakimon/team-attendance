@@ -1,10 +1,12 @@
 // Takes the method-A backup (read-only) and saves it ONLY when everything is right:
 // the CLI exited 0, the output is a valid format-3 backup of the requested kind whose migration list is exactly one
-// known state of that kind (by ID and order: phase4b = 6; latest = 17, 18 or 19, see restore_app_data.template.sql),
+// known state of that kind (by ID and order: phase4b = 6; latest = 17, 18 or 19; consent = 20 (19 + terms_consent),
+// see restore_app_data.template.sql),
 // and every count matches. On any failure nothing is kept (a partial file is removed).
 //
 //   node scripts/ops/take-backup.mjs --kind phase4b --out-dir <folder outside any repository> --project-ref <ref>
 //   node scripts/ops/take-backup.mjs --kind latest  --out-dir <folder> --project-ref <ref>
+//   node scripts/ops/take-backup.mjs --kind consent --out-dir <folder> --project-ref <ref>   (after 20261202000000)
 //   node scripts/ops/take-backup.mjs --kind latest  --out-dir <folder> --local          (local Supabase, for checks)
 //
 // --project-ref must equal the linked project (supabase/.temp/project-ref); otherwise nothing runs.
@@ -18,13 +20,13 @@ import { fileURLToPath } from 'node:url'
 import { acceptedStates, checkBackup, gitRepoOf, isAcceptedState, migrationLists, parseBackup, sha256 } from './build-restore-sql.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const SQL = { phase4b: 'backup_tables.sql', latest: 'backup_tables_latest.sql' }
+const SQL = { phase4b: 'backup_tables.sql', latest: 'backup_tables_latest.sql', consent: 'backup_tables_consent.sql' }
 
 function main(args) {
   const opt = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1] }
   const kind = opt('--kind'), outDirArg = opt('--out-dir'), ref = opt('--project-ref'), local = args.includes('--local')
   const workdir = resolve(opt('--workdir') ?? join(HERE, '../..'))
-  if (!SQL[kind]) throw new Error('--kind must be phase4b or latest')
+  if (!SQL[kind]) throw new Error('--kind must be phase4b, latest or consent')
   if (!outDirArg) throw new Error('--out-dir <folder> is required')
   if (local === Boolean(ref)) throw new Error('give exactly one of --project-ref <ref> (linked project) or --local')
 

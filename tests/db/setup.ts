@@ -8,6 +8,7 @@ const SUPABASE_STUB = `
 create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin;
+create role authenticator nologin;   -- PostgREST login role (20261202000000 sets its pre-request hook)
 create schema auth;
 create table auth.users (id uuid primary key);
 create table auth.sessions (id uuid primary key, user_id uuid not null references auth.users(id) on delete cascade,

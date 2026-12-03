@@ -38,6 +38,8 @@ export function useTeamPage(key: () => string) {
       state.snap = await repo.loadTeam(k)
       // No access: is it a team where my access was stopped (D6-B1)? Then only the limited cleanup is offered.
       if (!state.snap) {
+        // A revised terms version may have started while the tab was open (the server then shows nothing).
+        if (await useConsent().redirectIfNeeded(route.fullPath)) return
         const stopped = await repo.mySuspendedMemberships().catch(() => [])
         state.status = stopped.some((x) => x.team_id === k) ? 'suspended' : 'not_member'
         return
