@@ -62,12 +62,38 @@ describe('top page', () => {
   const index = read('pages/index.vue')
 
   it('has the agreed sections, in order', () => {
-    const order = ['使い方', 'ログイン', 'みんなの予定と出欠を、', 'スポーツ少年団・サークル・', '無料で始める', '利用状況', '主な機能', 'はじめ方', '<LegalFooter />']
+    const order = ['<header', 'aria-hidden="true" />ログイン', 'チームの予定と出欠を、', 'ログインしてはじめる', 'app-pc.webp', 'app-phone.webp',
+      'id="stats-title"', 'id="features"', 'id="pro"', 'COMING SOON', 'id="start"', '<footer']
     const tpl = landing.slice(landing.indexOf('<template>'))
     let last = -1
     for (const s of order) { const i = tpl.indexOf(s, last + 1); expect(i, s).toBeGreaterThan(last); last = i }
+    for (const l of ['主な機能', 'PRO（開発予定）', 'はじめ方']) expect(landing).toContain(`label: '${l}'`)   // header navigation
     for (const l of ['登録ユーザー', '利用チーム', '出欠の回答']) expect(landing).toContain(l)
+    for (const l of ['予定の共有・出欠確認', 'チームでの利用', '家族の参加もかんたん']) expect(landing).toContain(l)
+    for (const l of ['Googleアカウントでログイン', 'チームを作成または参加', '予定を登録して出欠を集める']) expect(landing).toContain(l)
+    for (const l of ['to="/help"', 'useLegalLinks()', '運営者情報', 'OPERATOR_NAME']) expect(landing).toContain(l)
     expect(landing).not.toMatch(/いま記録されている回答の数|時間ごとに更新/)            // no note under the numbers
+  })
+
+  it('announces PRO only as planned: no price, no start date, basic use stays free', () => {
+    const tpl = landing.slice(landing.indexOf('<template>'))
+    const pro = tpl.slice(tpl.indexOf('id="pro"'), tpl.indexOf('id="start"')).replaceAll('<wbr>', '')
+    for (const l of ['みんなの出欠 PRO', 'もっと多くのチームを、広告なしで快適に。', 'PRO版は開発予定です。機能・提供時期は変更になる場合があります。']) expect(pro).toContain(l)
+    for (const l of ['4チーム目以降の作成に対応予定', 'オーナーとして3チームまで作成・所有できます', '広告なしで利用できる予定',
+      'PRO版では広告を表示しない方針です', 'メンバー・保護者は引き続き無料', 'チームのオーナーだけの予定']) expect(landing).toContain(l)
+    expect(landing).toContain('基本機能を無料でご利用いただけます。')                      // main visual
+    expect(landing).not.toMatch(/[0-9０-９,]+\s*円|¥|\$\s*[0-9]|月額|年額|税込|提供開始日|20[0-9]{2}年[0-9]+月/)
+    expect(landing).not.toMatch(/checkout|stripe|subscription|payment/i)
+    expect(landing).not.toMatch(/無料のサービスです|すべての機能を無料|無制限|何チームでも/)   // must not contradict the 3-team owner limit
+  })
+
+  it('uses only the two bundled app screenshots (small WebP files)', () => {
+    const dir = join(import.meta.dirname, '../../app/public/landing')
+    for (const f of ['app-pc.webp', 'app-phone.webp']) {
+      const buf = readFileSync(join(dir, f))
+      expect(buf.subarray(8, 12).toString('ascii'), f).toBe('WEBP')
+      expect(buf.length, f).toBeLessThan(80 * 1024)
+    }
   })
 
   it('keeps the existing login, invitation and in-app-browser handling', () => {
@@ -79,8 +105,9 @@ describe('top page', () => {
     expect(landing).toContain("@click=\"start('create')\"")
   })
 
-  it('shows no e-mail address, no ad, and reads only the public counts', () => {
-    expect(landing).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}|mailto:|PRIVACY_EMAIL|adsbygoogle|広告/)
+  it('shows no e-mail address, loads no ad code (ads are only mentioned as a plan), and reads only the public counts', () => {
+    expect(landing).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}|mailto:|PRIVACY_EMAIL/)
+    expect(landing).not.toMatch(/adsbygoogle|googlesyndication|pagead2|ca-pub-|AdSlot|adsense|loadAdsense/i)
     expect(landing).toContain('useRepo().serviceStats()')
     expect(landing).not.toMatch(/myTeams|loadTeam|listMembers/)
   })
