@@ -35,7 +35,10 @@
 --   or into a later state whose extra migrations are all in c_fn_only (the tables are identical); never into an
 --   earlier one.
 --   consent = c_latest followed by c_consent (20261202000000_terms_consent: adds private.terms_versions / terms_consents;
---   the 11 app tables are unchanged). A consent backup (backup_tables_consent.sql) restores only into the consent state;
+--   the 11 app tables are unchanged), optionally followed by a PREFIX of c_consent_fn_only (function-only migrations
+--   after the consent migration, e.g. 20261204000000_co_admin_limit), i.e. today 20 or 21. A consent backup restores into
+--   the same consent state or a later one by those function-only migrations, never an earlier one.
+--   A consent backup (backup_tables_consent.sql) restores only into the consent state;
 --   a latest backup also restores into it (its consent tables are then left as they are). Consent records are restored
 --   only for users that still exist in Auth (a deleted account's consent never comes back) and are not being deleted.
 --   * Messages contain counts only: never names, e-mails, ids or tokens.
@@ -57,6 +60,8 @@ declare
   c_fn_only text[] := array['20261124000000','20261126000000'];
   -- after the full c_latest: the consent migration (adds the two terms tables only; no app table changes)
   c_consent text[] := array['20261202000000'];
+  -- after c_consent: migrations that change functions only (no table / column / data), applied in this order
+  c_consent_fn_only text[] := array['20261204000000'];
   c_meta   text[] := array['format','kind','taken_at','migrations','auth_users_count','counts'];
   v_db text[]; v_target text; v_kind text; v_tables text[];
   v_bm text[]; v_cut int;
@@ -90,10 +95,13 @@ begin
   for v_cut in 0 .. cardinality(c_fn_only) loop
     if v_target is null and v_db = c_latest[1 : cardinality(c_latest) - v_cut] then v_target := 'latest'; end if;
   end loop;
-  if v_target is null and v_db = c_latest || c_consent then v_target := 'consent'; end if;
+  for v_cut in 0 .. cardinality(c_consent_fn_only) loop
+    if v_target is null and v_db = c_latest || c_consent || c_consent_fn_only[1 : v_cut] then v_target := 'consent'; end if;
+  end loop;
   if v_target is null then
-    raise exception 'restore_aborted: the database is neither Phase 4-B (6 migrations) nor the consent state (% migrations) nor a known latest state (% to % migrations, by ID and order): % applied',
-      cardinality(c_latest) + cardinality(c_consent), cardinality(c_latest) - cardinality(c_fn_only), cardinality(c_latest), cardinality(v_db);
+    raise exception 'restore_aborted: the database is neither Phase 4-B (6 migrations) nor a known consent state (% to % migrations) nor a known latest state (% to % migrations, by ID and order): % applied',
+      cardinality(c_latest) + cardinality(c_consent), cardinality(c_latest) + cardinality(c_consent) + cardinality(c_consent_fn_only),
+      cardinality(c_latest) - cardinality(c_fn_only), cardinality(c_latest), cardinality(v_db);
   end if;
   if to_regclass('public.team_owner_transfers') is null or to_regclass('private.account_deletions') is null
      or (to_regclass('private.team_join_tokens') is not null) <> (v_target in ('latest', 'consent'))
@@ -104,7 +112,10 @@ begin
      or (to_regprocedure('public.preview_guardian_invitation(text)') is not null) <> ('20261124000000' = any (v_db))
      or (to_regprocedure('public.service_stats()') is not null) <> ('20261126000000' = any (v_db))
      or (to_regclass('private.terms_versions') is not null) <> (v_target = 'consent')
-     or (to_regclass('private.terms_consents') is not null) <> (v_target = 'consent') then
+     or (to_regclass('private.terms_consents') is not null) <> (v_target = 'consent')
+     -- 20261204000000 (co-admin limit) adds the 'team_admins' limit to an existing function (read as text: no call)
+     or (coalesce((select prosrc from pg_proc where oid = to_regprocedure('private.usage_limit(text)')), '') like '%team_admins%')
+        <> ('20261204000000' = any (v_db)) then
     raise exception 'restore_aborted: the database structure does not match its migration history (%)', v_target;
   end if;
 
@@ -140,13 +151,19 @@ begin
                                         where v_bm = c_latest[1 : cardinality(c_latest) - g.cut]) then
     raise exception 'restore_aborted: the backup''s migration list does not match its kind (%): taken with the wrong backup file?', v_kind;
   end if;
-  if v_kind = 'consent' and v_bm is distinct from c_latest || c_consent then
+  if v_kind = 'consent' and not exists (select 1 from generate_series(0, cardinality(c_consent_fn_only)) g(n)
+                                         where v_bm = c_latest || c_consent || c_consent_fn_only[1 : g.n]) then
     raise exception 'restore_aborted: the backup''s migration list does not match its kind (%): taken with the wrong backup file?', v_kind;
   end if;
   if v_kind <> 'phase4b' and v_target = 'phase4b' then
     raise exception 'restore_aborted: a latest-schema backup cannot be restored into a Phase 4-B database';
   end if;
   if v_kind = 'consent' and v_target <> 'consent' then
+    raise exception 'restore_aborted: the backup was taken on a later schema (% migrations) than this database (%): apply the missing migrations first',
+      cardinality(v_bm), cardinality(v_db);
+  end if;
+  -- consent -> consent: same state, or the database is later by consent function-only migrations; never an older one
+  if v_kind = 'consent' and v_target = 'consent' and cardinality(v_bm) > cardinality(v_db) then
     raise exception 'restore_aborted: the backup was taken on a later schema (% migrations) than this database (%): apply the missing migrations first',
       cardinality(v_bm), cardinality(v_db);
   end if;

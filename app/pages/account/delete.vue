@@ -161,7 +161,7 @@ const minutes = computed(() => Math.max(1, Math.ceil(secondsLeft.value / 60)))
                       class="flex min-h-11 cursor-pointer items-center gap-3 rounded-field px-2 hover:bg-base-200">
                       <input v-model="pick[t.team_id]" type="radio" class="radio radio-sm" :name="`to-${t.team_id}`" :value="c.user_id">
                       <span class="flex-1 text-sm">{{ c.display_name }}</span>
-                      <span v-if="c.role === 'admin'" class="badge badge-ghost badge-sm">管理者</span>
+                      <span v-if="c.role === 'admin'" class="badge badge-ghost badge-sm">共同管理者</span>
                     </label>
                   </fieldset>
                   <button class="btn btn-brand btn-sm mt-3 w-full" :disabled="busy || !pick[t.team_id]" @click="requestTransfer(t.team_id)">

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 予定の編集フォーム＋削除（管理者用）。Server re-checks the admin role on every write.
+// 予定の編集フォーム＋削除（オーナー・共同管理者用。誰が作った予定でも）。Server re-checks the admin role on every write.
 import { Info, PenLine, Save, Trash2 } from 'lucide-vue-next'
 import type { TeamEvent, TeamSnapshot } from '~/utils/types'
 
@@ -88,7 +88,7 @@ async function remove() {
     <ConfirmDialog :open="confirmOpen" title="この予定を削除しますか？" confirm-label="削除する" :busy="busy"
       @confirm="remove" @cancel="confirmOpen = false">
       <p>「{{ event.title }}」は出欠一覧と集計から消えます。</p>
-      <p class="mt-1">回答 {{ answerCount }} 件はデータとして保存されたまま非表示になります。</p>
+      <p class="mt-1" data-testid="delete-answers-note"><b>この予定の出欠回答 {{ answerCount }} 件は、オーナー・共同管理者を含め、誰からも見えなくなります。</b>回答はデータとして保存されたままですが、画面から元に戻すことはできません。</p>
     </ConfirmDialog>
   </div>
 </template>

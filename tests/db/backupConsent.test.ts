@@ -11,6 +11,9 @@ import { compareBackups } from '../../scripts/ops/compare-backups.mjs'
 const ROOT = join(import.meta.dirname, '../..')
 const ops = (f: string) => readFileSync(join(ROOT, 'scripts/ops', f), 'utf8')
 const CONSENT_ID = '20261202000000'
+const CO_ADMIN_ID = '20261204000000'   // function-only migration after the consent migration (co-admin limit)
+const CO_ADMIN = readFileSync(join(ROOT, 'supabase/migrations/20261204000000_co_admin_limit.sql'), 'utf8')
+const CO_ADMIN_DOWN = readFileSync(join(ROOT, 'supabase/rollback/20261204000000_co_admin_limit_down.sql'), 'utf8')
 const MIGRATION = readFileSync(join(ROOT, 'supabase/migrations/20261202000000_terms_consent.sql'), 'utf8')
 const ROLLBACK = readFileSync(join(ROOT, 'supabase/rollback/20261202000000_terms_consent_down.sql'), 'utf8')
 const TEMPLATE = ops('restore_app_data.template.sql')
@@ -68,8 +71,9 @@ describe('known states: consent = latest + 20261202000000', () => {
   it('the template knows the consent migration after the full latest list; take-backup accepts exactly 20', () => {
     const lists = migrationLists(TEMPLATE)
     expect(lists.consent).toEqual([CONSENT_ID])
-    expect(lists.latest).toEqual(migrationFiles().map((f) => f.slice(0, 14)).filter((v) => v !== CONSENT_ID))
-    expect(acceptedStates(lists, 'consent')).toEqual([[...lists.latest, CONSENT_ID]])
+    expect(lists.consentFunctionOnly).toEqual([CO_ADMIN_ID])
+    expect(lists.latest).toEqual(migrationFiles().map((f) => f.slice(0, 14)).filter((v) => v !== CONSENT_ID && v !== CO_ADMIN_ID))
+    expect(acceptedStates(lists, 'consent')).toEqual([[...lists.latest, CONSENT_ID], [...lists.latest, CONSENT_ID, CO_ADMIN_ID]])
     expect(isAcceptedState(lists, 'consent', [...lists.latest, CONSENT_ID])).toBe(true)
     expect(isAcceptedState(lists, 'consent', lists.latest)).toBe(false)                      // 19 is latest, not consent
     expect(isAcceptedState(lists, 'latest', [...lists.latest, CONSENT_ID])).toBe(false)      // 20 is not latest
@@ -201,5 +205,67 @@ describe('compare-backups around the consent migration', () => {
     expect(r.lines.join('\n')).toMatch(/terms_consents\s+rows 0 -> 1 \| added 1/)
     const latest = await backupOf(db, 'backup_tables_latest.sql')
     expect(compareBackups(a, { ...latest, migrations: migrationLists(TEMPLATE).latest }).errors.join()).toMatch(/after must be a consent backup/)
+  })
+})
+
+describe('consent 21 = consent 20 + 20261204000000_co_admin_limit (function-only)', () => {
+  const toCoAdmin = async (db: Db) => {
+    await db.exec(CO_ADMIN)
+    await db.query(`insert into supabase_migrations.schema_migrations values ($1, 'co_admin_limit')`, [CO_ADMIN_ID])
+  }
+  it('known states: 21 is a consent state; the co-admin migration without the consent one, or as latest, is not', () => {
+    const lists = migrationLists(TEMPLATE)
+    expect(isAcceptedState(lists, 'consent', [...lists.latest, CONSENT_ID, CO_ADMIN_ID])).toBe(true)
+    expect(isAcceptedState(lists, 'consent', [...lists.latest, CO_ADMIN_ID])).toBe(false)
+    expect(isAcceptedState(lists, 'consent', [...lists.latest, CO_ADMIN_ID, CONSENT_ID])).toBe(false)   // wrong order
+    expect(isAcceptedState(lists, 'latest', [...lists.latest, CO_ADMIN_ID])).toBe(false)
+  })
+
+  it('backup before (20) and after (21) the migration: compare says SAME, function-only 20261204000000', async () => {
+    const { db } = await latestDb()
+    await toConsent(db)
+    await db.query(`insert into private.terms_versions (version, effective_at) values ('2030-01-01', now() - interval '1 minute')`)
+    await as(db, OW, `select public.accept_terms('2030-01-01') as r`)
+    const before = await backupOf(db, 'backup_tables_consent.sql')
+    await toCoAdmin(db)
+    const after = await backupOf(db, 'backup_tables_consent.sql')
+    expect(after.migrations.at(-1)).toBe(CO_ADMIN_ID)
+    expect(isAcceptedState(migrationLists(TEMPLATE), 'consent', after.migrations)).toBe(true)
+    const r = compareBackups(before, after)
+    expect(r.errors).toEqual([])
+    expect(r.same).toBe(true)
+    expect(r.lines.join('\n')).toMatch(/20 -> 21 \(consent -> consent; function-only: 20261204000000\)/)
+    expect(compareBackups(after, before).errors.length).toBeGreaterThan(0)                // never backwards
+  })
+
+  it('restore: a 20 or 21 backup into the 21 database works; a 21 backup into a 20 database is refused', async () => {
+    const { db } = await latestDb()
+    await toConsent(db)
+    const b20 = await backupOf(db, 'backup_tables_consent.sql')
+    await toCoAdmin(db)
+    const b21 = await backupOf(db, 'backup_tables_consent.sql')
+    const before = await fingerprint(db)
+    await loseEverything(db)
+    expect(await plan(db, b20)).toMatch(/target: consent \(21 migrations\) \| backup: consent \(20 migrations\)[\s\S]*post-checks: ok/)
+    expect(await plan(db, b21)).toMatch(/target: consent \(21 migrations\) \| backup: consent \(21 migrations\)[\s\S]*post-checks: ok/)
+    await commit(db, b21, 1)
+    expect(await fingerprint(db)).toEqual(before)
+    const { db: old } = await latestDb()
+    await toConsent(old)
+    expect(await plan(old, b21)).toMatch(/backup was taken on a later schema \(21 migrations\) than this database \(20\)/)
+  })
+
+  it('refuses a history that does not match the functions: recorded without the change, or the change without the record', async () => {
+    const { db } = await latestDb()
+    await toConsent(db)
+    const b = await backupOf(db, 'backup_tables_consent.sql')
+    await db.query(`insert into supabase_migrations.schema_migrations values ($1, 'co_admin_limit')`, [CO_ADMIN_ID])
+    expect(await plan(db, b)).toMatch(/structure does not match its migration history \(consent\)/)
+    await db.exec(CO_ADMIN)
+    expect(await plan(db, b)).toMatch(/^RESTORE_PLAN[\s\S]*post-checks: ok/)
+    await db.exec(CO_ADMIN_DOWN)                                                             // rolled back but still recorded
+    expect(await plan(db, b)).toMatch(/structure does not match its migration history \(consent\)/)
+    await db.query(`delete from supabase_migrations.schema_migrations where version = $1`, [CO_ADMIN_ID])  // = migration repair --status reverted
+    expect(await plan(db, b)).toMatch(/^RESTORE_PLAN[\s\S]*post-checks: ok/)
   })
 })

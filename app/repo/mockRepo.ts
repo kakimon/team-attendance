@@ -1,6 +1,7 @@
 // DEMO ONLY (loaded only under `nuxt dev` + NUXT_PUBLIC_DEMO_MODE=true).
 // In-memory data that mimics the server rules of the SQL RPCs.
 import { isSimilarName } from '../utils/normalizeName'
+import { CO_ADMIN_LIMIT } from '../utils/teamUsage'
 import { DELETE_CONFIRM_TEXT, LEAVE_CLEANUP_CONFIRM, RepoError, type Player, type Repo, type Team } from '../utils/types'
 import { createMockDb, MOCK_USERS } from './mockData'
 
@@ -149,6 +150,18 @@ export function createMockRepo(uid: () => string, userName: () => string, loginA
       const x = transfers.get(teamId)
       if (x && (x.from === userId || x.to === userId)) transfers.delete(teamId)
       return { status: 'suspended' }
+    },
+    async setMemberRole(teamId, userId, role) {
+      // Same rules as public.set_member_role (+ the co-admin limit of 20261204000000_co_admin_limit).
+      must(role === 'admin' || role === 'member', 'invalid_role')
+      must(isOwnerOf(teamId))
+      const m = memberRow(teamId, userId)
+      must(m && m.role !== 'owner', 'member_not_found')
+      must(!suspended.has(`${teamId}:${userId}`), 'team_access_suspended')
+      if (role === 'admin' && m!.role !== 'admin') {
+        must(db.members.filter((x) => x.team_id === teamId && x.role === 'admin').length < CO_ADMIN_LIMIT, 'admin_limit_exceeded')
+      }
+      m!.role = role
     },
     async resumeMember(teamId, userId) {
       must(isOwnerOf(teamId))

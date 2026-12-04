@@ -42,7 +42,7 @@ function markShared(s: TeamSnapshot) {
 
 <template>
   <TeamShell v-slot="{ snap, reload }" title="管理">
-    <EmptyState v-if="!isAdminRole(snap)" :icon="Lock" tone="error" title="管理者のみ利用できます" />
+    <EmptyState v-if="!isAdminRole(snap)" :icon="Lock" tone="error" title="オーナー・共同管理者のみ利用できます" />
 
     <template v-else>
       <JoinLinkCard :snap="snap" @shared="markShared(snap)" />

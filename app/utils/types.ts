@@ -187,6 +187,8 @@ export interface Repo {
   leaveCleanupPreview(teamId: string): Promise<LeaveCleanupPreview>
   /** Owner only: stop a member's access. Nothing is deleted (registrations, answers, links stay). */
   suspendMember(teamId: string, userId: string): Promise<{ status: 'suspended' }>
+  /** Owner only: appoint a co-admin ('admin', at most 3 per team) or make them a plain member again. */
+  setMemberRole(teamId: string, userId: string, role: 'admin' | 'member'): Promise<void>
   /** Owner only: give the access back (as a plain member). */
   resumeMember(teamId: string, userId: string): Promise<{ status: 'active' }>
   /** Teams where my access is stopped (ids and dates only). */
@@ -257,7 +259,7 @@ export const ERROR_CODES = [
   'sole_guardian_children', 'cannot_remove_owner', 'member_not_found', 'owner_cannot_leave', 'not_member',
   'team_has_members', 'confirm_mismatch',
   'leave_confirmation_stale', 'member_data_confirmation_required', 'team_access_suspended', 'not_suspended',
-  'display_name_too_long', 'terms_not_accepted', 'terms_version_mismatch',
+  'display_name_too_long', 'terms_not_accepted', 'terms_version_mismatch', 'admin_limit_exceeded',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number] | 'unknown'
 
@@ -313,6 +315,7 @@ export const ERROR_MESSAGE: Record<ErrorCode, string> = {
   team_access_suspended: 'このチームへのアクセスは、オーナーによって停止されています。',
   not_suspended: 'このチームへのアクセスは停止されていません（解除された可能性があります）。チーム一覧から開き直してください。',
   terms_not_accepted: '利用規約への同意が必要です。画面を再読み込みして、同意の画面に進んでください。',
+  admin_limit_exceeded: '共同管理者は1チーム3人までです。ほかの共同管理者を外してから、もう一度お試しください。',
   terms_version_mismatch: '利用規約が更新されました。最新の内容を確認してから、もう一度同意してください。',
   unknown: 'エラーが発生しました。通信状況を確認して、もう一度お試しください。',
 }

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // メンバー（管理画面）：一覧と役割・活動中／停止中。オーナーだけが、除外（影響の確認つき）・アクセス停止と解除・
-// 再参加拒否の解除・オーナー交代の依頼をできる。権限は毎回サーバーが確認する（remove_member / suspend_member など）。
+// 再参加拒否の解除・オーナー交代の依頼・共同管理者（DB の役割 admin）の任命と解除をできる。権限は毎回サーバーが確認する（remove_member / suspend_member など）。
 // 本人登録がある人は除外できない（D6-B1）ので、除外の代わりにアクセス停止を案内する。
-import { Ban, CirclePause, CirclePlay, Crown, ShieldCheck, UserMinus, UsersRound } from 'lucide-vue-next'
+import { Ban, CirclePause, CirclePlay, Crown, ShieldCheck, ShieldMinus, ShieldPlus, UserMinus, UsersRound } from 'lucide-vue-next'
+import { CO_ADMIN_LIMIT } from '~/utils/teamUsage'
 import { removalRoute } from '~/utils/memberActions'
 import type { BlockedMember, MemberImpact, OwnerTransfers, TeamMember, TeamSnapshot } from '~/utils/types'
 
@@ -10,7 +11,7 @@ const props = defineProps<{ snap: TeamSnapshot; reload: () => Promise<void> }>()
 const repo = useRepo()
 const isOwner = computed(() => props.snap.me.role === 'owner')
 const teamId = computed(() => props.snap.team.id)
-const ROLE = { owner: 'オーナー', admin: '管理者', member: 'メンバー' } as const
+const ROLE = { owner: 'オーナー', admin: '共同管理者', member: 'メンバー' } as const
 
 const members = ref<TeamMember[] | null>(null)
 const blocked = ref<BlockedMember[]>([])
@@ -34,6 +35,8 @@ watch(() => [teamId.value, props.snap.me.role], load, { immediate: true })
 // Hand-over only to people with access (a stopped member cannot become the owner).
 const others = computed(() => (members.value ?? []).filter((m) => m.user_id !== props.snap.me.user_id && !m.suspended_at))
 const stopped = computed(() => (members.value ?? []).filter((m) => m.suspended_at))
+const adminCount = computed(() => (members.value ?? []).filter((m) => m.role === 'admin').length)
+const adminFull = computed(() => adminCount.value >= CO_ADMIN_LIMIT)
 
 async function act(fn: () => Promise<string>) {
   if (busy.value) return // double submit
@@ -116,6 +119,20 @@ const resume = () => act(async () => {
   return `「${m.display_name}」のアクセス停止を解除しました。一般のメンバーとして使えるようになります。`
 })
 
+// --- 共同管理者の任命・解除（オーナーのみ）。既存の set_member_role（上限3人は DB が確認する）
+const roleTarget = ref<{ m: TeamMember; role: 'admin' | 'member' } | null>(null)
+function openRole(m: TeamMember, role: 'admin' | 'member') {
+  error.value = ''
+  roleTarget.value = { m, role }
+}
+const changeRole = () => act(async () => {
+  const { m, role } = roleTarget.value!
+  await repo.setMemberRole(teamId.value, m.user_id, role)
+  roleTarget.value = null
+  await Promise.all([load(), props.reload()])
+  return role === 'admin' ? `「${m.display_name}」を共同管理者にしました。` : `「${m.display_name}」を共同管理者から外しました。一般のメンバーになります。`
+})
+
 // --- 再参加拒否の解除（オーナーのみ）
 const unblockTarget = ref<BlockedMember | null>(null)
 const unblock = () => act(async () => {
@@ -148,6 +165,9 @@ const shortId = (id: string) => id.slice(0, 8)
     <div v-else-if="!members" class="skeleton h-24 rounded-field bg-base-200" />
     <template v-else>
       <p class="mb-2 text-xs text-base-content/60">{{ members.length }}人<template v-if="stopped.length">（うちアクセス停止中 {{ stopped.length }}人）</template><template v-if="!isOwner">・メンバーの除外・停止はオーナーだけができます</template></p>
+      <p class="mb-2 flex items-center gap-1 text-xs text-base-content/60" data-testid="co-admin-count">
+        <ShieldCheck class="size-3.5 text-primary" aria-hidden="true" />共同管理者 {{ adminCount }}/{{ CO_ADMIN_LIMIT }}人<template v-if="isOwner">（オーナーが任命・解除できます）</template>
+      </p>
       <details v-if="isOwner" class="mb-2 rounded-xl bg-base-200/50 px-3 py-2 text-xs text-base-content/70">
         <summary class="min-h-8 cursor-pointer font-bold">「除外」と「アクセス停止」の違い</summary>
         <ul class="mt-1 list-disc space-y-1 pl-4">
@@ -170,6 +190,14 @@ const shortId = (id: string) => id.slice(0, 8)
             </p>
           </div>
           <div v-if="isOwner && m.user_id !== snap.me.user_id" class="flex shrink-0 flex-col items-end min-[400px]:flex-row">
+            <button v-if="!m.suspended_at && m.role === 'member'" type="button" class="btn btn-ghost btn-sm min-h-11 px-2 text-primary" :disabled="busy || adminFull"
+              :title="adminFull ? `共同管理者は${CO_ADMIN_LIMIT}人までです` : undefined" :aria-label="`${m.display_name}を共同管理者にする`" @click="openRole(m, 'admin')">
+              <ShieldPlus class="size-4" />共同管理者にする
+            </button>
+            <button v-if="!m.suspended_at && m.role === 'admin'" type="button" class="btn btn-ghost btn-sm min-h-11 px-2" :disabled="busy"
+              :aria-label="`${m.display_name}を共同管理者から外す`" @click="openRole(m, 'member')">
+              <ShieldMinus class="size-4" />共同管理者から外す
+            </button>
             <button v-if="!m.suspended_at" type="button" class="btn btn-ghost btn-sm min-h-11 px-2 text-warning" :disabled="busy"
               :aria-label="`${m.display_name}のアクセスを停止`" @click="openSuspend(m)">
               <CirclePause class="size-4" />停止
@@ -249,7 +277,20 @@ const shortId = (id: string) => id.slice(0, 8)
     </ConfirmDialog>
     <ConfirmDialog :open="!!resumeTarget" :title="resumeTarget ? `「${resumeTarget.display_name}」の停止を解除しますか？` : ''" confirm-label="解除する" :busy="busy"
       @confirm="resume" @cancel="resumeTarget = null">
-      <p>解除すると、この人は<b>一般のメンバー</b>としてチームを使えるようになります（以前が管理者でも、メンバーとして戻ります）。登録と出欠は停止前のままです。</p>
+      <p>解除すると、この人は<b>一般のメンバー</b>としてチームを使えるようになります（以前が共同管理者でも、メンバーとして戻ります）。登録と出欠は停止前のままです。</p>
+    </ConfirmDialog>
+    <ConfirmDialog :open="!!roleTarget" :busy="busy" tone="neutral" @confirm="changeRole" @cancel="roleTarget = null"
+      :title="roleTarget ? (roleTarget.role === 'admin' ? `「${roleTarget.m.display_name}」を共同管理者にしますか？` : `「${roleTarget.m.display_name}」を共同管理者から外しますか？`) : ''"
+      :confirm-label="roleTarget?.role === 'admin' ? '共同管理者にする' : '外す'">
+      <div class="space-y-2">
+        <template v-if="roleTarget?.role === 'admin'">
+          <p>共同管理者は、<b>予定の登録・編集・削除</b>（オーナーが作った予定も含む）と、<b>参加用URLの再発行・受付の停止と再開</b>ができます。</p>
+          <p>メンバーの除外・停止、共同管理者の任命・解除、オーナーの交代、チームの削除はできません。ほかの人の子どもの出欠も変えられません。</p>
+          <p class="text-xs text-base-content/60">共同管理者は1チーム{{ CO_ADMIN_LIMIT }}人までです（いま {{ adminCount }}人）。いつでも外せます。</p>
+        </template>
+        <p v-else>外すと、この人は<b>一般のメンバー</b>に戻り、次の操作から予定の管理や参加用URLの管理ができなくなります。この人が作った予定と、登録・出欠はそのまま残ります。</p>
+        <p v-if="error" role="alert" class="text-error">{{ error }}</p>
+      </div>
     </ConfirmDialog>
     <ConfirmDialog :open="!!unblockTarget" title="再参加の拒否を解除しますか？" confirm-label="解除する" :busy="busy"
       @confirm="unblock" @cancel="unblockTarget = null">

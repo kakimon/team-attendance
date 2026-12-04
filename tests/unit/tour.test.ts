@@ -60,7 +60,7 @@ describe('admin tour: 8 steps', () => {
   })
   it('an admin (not owner) is told who does the hand-over', () => {
     const s = all('admin', ctx({ role: 'admin' }))
-    expect(s[0]!.title).toBe('あなたはチームの管理者です')
+    expect(s[0]!.title).toBe('あなたはチームの共同管理者です')
     expect(s[7]!.text).toContain('オーナーが')
   })
   it('no events: summary and table are explanation only', () => {
@@ -72,7 +72,8 @@ describe('admin tour: 8 steps', () => {
     const s = all('admin', ctx({ role: 'owner' }))
     expect(s[7]!.page).toBe('admin')
     expect(s[7]!.target).toBeNull()
-    expect(s[7]!.text).toContain('管理者を増やしたり役割を変えたりする画面は、現在ありません')
+    expect(s[7]!.text).toContain('共同管理者（3人まで）は［管理］の「メンバー」で任命・解除できます')
+    expect(all('admin', ctx({ role: 'admin' }))[7]!.text).toContain('共同管理者の任命・解除はオーナーが行います')
     const pages = new Set(s.map((x) => x.page))
     for (const p of pages) expect(['list', 'table', 'answer', 'children', 'admin']).toContain(p)
   })

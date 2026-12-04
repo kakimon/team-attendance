@@ -92,22 +92,29 @@ export function gitRepoOf(path) {
  * The exact migration lists the restore SQL accepts (single source: the template).
  * functionOnly = the tail of `latest` that changes functions only (no table / column / data).
  * consent = the migrations after the full `latest` that add the consent tables (kind consent = latest + consent).
+ * consentFunctionOnly = function-only migrations after `consent`, applied in order (a consent state may have a prefix).
  */
 export function migrationLists(template) {
-  const m = [...template.matchAll(/c_(4b|latest|fn_only|consent)\s+text\[\] := array\[([^\]]+)\]/g)]
+  const m = [...template.matchAll(/c_(4b|latest|fn_only|consent_fn_only|consent)\s+text\[\] := array\[([^\]]+)\]/g)]
   const get = (k) => m.find((x) => x[1] === k)?.[2].match(/\d{14}/g) ?? []
-  return { phase4b: get('4b'), latest: get('latest'), functionOnly: get('fn_only'), consent: get('consent') }
+  return { phase4b: get('4b'), latest: get('latest'), functionOnly: get('fn_only'), consent: get('consent'),
+    consentFunctionOnly: get('consent_fn_only') }
 }
 
 /**
  * Every accepted migration list of a kind, by ID and order (never by count):
  * phase4b = the 4-B list; latest = the full latest list, or it without a tail of function-only migrations
- * (today: 17, 18 with 20261124000000, 19 with 20261126000000 too); consent = the full latest list + the consent list
- * (today 20). Throws when the template is inconsistent.
+ * (today: 17, 18 with 20261124000000, 19 with 20261126000000 too); consent = the full latest list + the consent list,
+ * optionally + a prefix of the consent function-only list (today 20, or 21 with 20261204000000).
+ * Throws when the template is inconsistent.
  */
 export function acceptedStates(lists, kind) {
   if (kind === 'phase4b') return [lists.phase4b]
-  if (kind === 'consent') return lists.consent?.length ? [[...lists.latest, ...lists.consent]] : []
+  if (kind === 'consent') {
+    if (!lists.consent?.length) return []
+    const tail = lists.consentFunctionOnly ?? []
+    return Array.from({ length: tail.length + 1 }, (_, n) => [...lists.latest, ...lists.consent, ...tail.slice(0, n)])
+  }
   if (kind !== 'latest') return []
   const { latest, functionOnly } = lists
   if (JSON.stringify(latest.slice(latest.length - functionOnly.length)) !== JSON.stringify(functionOnly)) {
@@ -129,7 +136,7 @@ export function functionOnlyExtension(lists, earlier, later) {
   if (!Array.isArray(earlier) || !Array.isArray(later) || earlier.length > later.length) return null
   if (JSON.stringify(later.slice(0, earlier.length)) !== JSON.stringify(earlier)) return null
   const extra = later.slice(earlier.length)
-  return extra.every((v) => lists.functionOnly.includes(v)) ? extra : null
+  return extra.every((v) => lists.functionOnly.includes(v) || (lists.consentFunctionOnly ?? []).includes(v)) ? extra : null
 }
 
 const SHA = /^[0-9a-f]{64}$/

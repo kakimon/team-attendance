@@ -46,7 +46,7 @@ describe('help page content', () => {
     ])
     expect(ADMIN_TOPICS.map((t) => t.title)).toEqual([
       'Google でログインする', '新しいチームを作成する', '招待リンクを共有する',
-      '練習・試合などの予定を登録する', '出欠一覧を確認する', 'オーナー交代について',
+      '練習・試合などの予定を登録する', '出欠一覧を確認する', '共同管理者について', 'オーナー交代について',
     ])
   })
 
@@ -72,11 +72,22 @@ describe('help page content', () => {
 
   it('does not present missing features as available, and does not push people into leaving', () => {
     const text = JSON.stringify({ PARENT_TOPICS, ADMIN_TOPICS, FAQ })
-    expect(text).toContain('管理者を増やしたり、メンバーの役割を変えたりする画面は、現在ありません')
+    expect(text).not.toContain('現在ありません')                                       // co-admins can be appointed now
     const owner = ADMIN_TOPICS.find((t) => t.id === 'owner')!
     expect(owner.steps.join('')).toContain('依頼するだけでは退会になりません')
     expect(owner.note).toContain('「退会する」の入力には進まないでください')
-    expect(text).not.toMatch(/https?:\/\/|\/terms|\/privacy|\/contact|利用規約|プライバシーポリシー/)
+    expect(text).not.toMatch(/https?:\/\/|\/terms|\/privacy|\/contact|プライバシーポリシー/)
+    // The only mention of the terms: co-admin = the 「管理者」 of the terms (no link).
+    expect([...text.matchAll(/利用規約/g)].length).toBe(1)
+    expect(text).toContain('利用規約の「管理者」と同じ役割です')
+  })
+
+  it('co-admins: what they can and cannot do, limit 3, appointed only by the owner', () => {
+    const c = ADMIN_TOPICS.find((t) => t.id === 'co-admin')!
+    const t = c.steps.join('') + c.note
+    for (const w of ['［共同管理者にする］', '［共同管理者から外す］', '1チーム3人まで', '予定の登録・編集・削除（オーナーが作った予定も含む）',
+      '参加用URLの表示・再発行・受付の停止と再開', 'メンバーの除外・アクセス停止', 'オーナーの交代', 'チームの削除',
+      'ほかの人が登録した人の出欠の変更', '所有チーム数（3件まで）には数えません']) expect(t).toContain(w)
   })
 })
 

@@ -113,6 +113,10 @@ export function createSupabaseRepo(db: DbClient, uid: () => string, invoke?: Inv
       return unwrap<{ status: 'suspended' }>(r)
     },
 
+    async setMemberRole(teamId, userId, role) {
+      unwrap(await db.rpc('set_member_role', { p_team_id: teamId, p_user_id: userId, p_role: role }))
+    },
+
     async resumeMember(teamId, userId) {
       const r = await db.rpc('resume_member', { p_team_id: teamId, p_user_id: userId })
       if (r.error && missingFunction('resume_member', r.error.message)) throw new RepoError('feature_unavailable')

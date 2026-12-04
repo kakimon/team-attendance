@@ -69,7 +69,7 @@ function markShared() {
         </AppCard>
         <div class="flex gap-3 rounded-box bg-base-100/70 p-4 text-sm text-base-content/70">
           <Info class="mt-0.5 size-4 shrink-0 text-primary" />
-          <p>参加用URLを開いた人は「メンバー」として参加します（出欠一覧の閲覧と、自分・家族などの登録と出欠の入力のみ）。管理者にはなりません。参加用URLは［管理］で再発行・受付停止ができます。</p>
+          <p>参加用URLを開いた人は「メンバー」として参加します（出欠一覧の閲覧と、自分・家族などの登録と出欠の入力のみ）。共同管理者にはなりません。参加用URLは［管理］で再発行・受付停止ができます。</p>
         </div>
         <NuxtLink :to="`/t/${created.id}/admin`" class="btn btn-brand btn-lg w-full"><CalendarPlus class="size-5" />予定を追加する</NuxtLink>
       </template>

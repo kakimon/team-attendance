@@ -1,6 +1,6 @@
 // Takes the method-A backup (read-only) and saves it ONLY when everything is right:
 // the CLI exited 0, the output is a valid format-3 backup of the requested kind whose migration list is exactly one
-// known state of that kind (by ID and order: phase4b = 6; latest = 17, 18 or 19; consent = 20 (19 + terms_consent),
+// known state of that kind (by ID and order: phase4b = 6; latest = 17, 18 or 19; consent = 20 (19 + terms_consent) or 21 (+ co_admin_limit),
 // see restore_app_data.template.sql),
 // and every count matches. On any failure nothing is kept (a partial file is removed).
 //

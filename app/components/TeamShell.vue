@@ -9,7 +9,7 @@ const token = computed(() => String(route.params.token))
 const { state, load } = useTeamPage(() => token.value)
 await load()
 watch(token, () => load()) // moved from an old address, or another team
-const roleLabel = computed(() => (state.snap ? { owner: 'オーナー', admin: '管理者', member: '' }[state.snap.me.role] : ''))
+const roleLabel = computed(() => (state.snap ? { owner: 'オーナー', admin: '共同管理者', member: '' }[state.snap.me.role] : ''))
 </script>
 
 <template>

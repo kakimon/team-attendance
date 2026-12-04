@@ -70,7 +70,7 @@ async function demo(id: string) {
   await afterLogin()
 }
 const externalUrl = computed(() => (import.meta.client ? externalBrowserUrl(location.href) : ''))
-const ROLE: Record<Role, string> = { owner: 'オーナー', admin: '管理者', member: 'メンバー' }
+const ROLE: Record<Role, string> = { owner: 'オーナー', admin: '共同管理者', member: 'メンバー' }
 </script>
 
 <template>

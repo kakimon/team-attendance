@@ -11,7 +11,8 @@
 // (kind latest in a known latest state = 17, 18 or 19 migrations by ID and order, or kind phase4b when comparing two
 // 4-B backups taken at different times).
 // Or: before AND after of kind latest (e.g. 17 -> 18 around a function-only migration such as 20261124000000):
-// after's migrations must be before's plus function-only migrations only (restore_app_data.template.sql c_fn_only);
+// after's migrations must be before's plus function-only migrations only (restore_app_data.template.sql c_fn_only,
+// and c_consent_fn_only after the consent migration, e.g. consent 20 -> 21 = + 20261204000000_co_admin_limit);
 // then all 11 tables are compared with ALL their columns (nothing may differ: such a migration changes no data).
 // Migration lists are checked by ID and order, never by count; a schema change that is not function-only is an error.
 // Or: before latest (17-19) or consent, after consent (20 = 19 + 20261202000000_terms_consent, which adds two tables and
@@ -194,8 +195,10 @@ function compareLatest(before, after, lists) {
   }
   // consent after: strip the consent migration(s) first; what remains must be before (+ function-only migrations)
   const toConsent = before.kind === 'latest' && after.kind === 'consent'
-  const afterLatest = after.kind === 'consent' ? after.migrations?.slice(0, after.migrations.length - lists.consent.length) : after.migrations
-  const beforeLatest = before.kind === 'consent' ? before.migrations?.slice(0, before.migrations.length - lists.consent.length) : before.migrations
+  // (consent states may end with consent function-only migrations: only the consent migration itself is removed)
+  const strip = (b) => (b.kind === 'consent' ? b.migrations?.filter((v) => !lists.consent.includes(v)) : b.migrations)
+  const afterLatest = strip(after)
+  const beforeLatest = strip(before)
   const extra = errors.length ? null : functionOnlyExtension(lists, beforeLatest, afterLatest)
   if (!errors.length && !extra) errors.push('after is not before plus function-only migrations: the schemas are not comparable row by row')
   const spec = {
