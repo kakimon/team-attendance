@@ -63,7 +63,7 @@ describe('top page', () => {
 
   it('has the agreed sections, in order', () => {
     const order = ['<header', 'aria-hidden="true" />ログイン', 'チームの予定と出欠を、', 'ログインしてはじめる', 'app-pc.webp', 'app-phone.webp',
-      'id="stats-title"', 'id="features"', 'id="pro"', 'COMING SOON', 'id="start"', '<footer']
+      'id="stats-title"', 'id="features"', 'id="roles"', 'id="pro"', 'COMING SOON', 'id="start"', '<footer']
     const tpl = landing.slice(landing.indexOf('<template>'))
     let last = -1
     for (const s of order) { const i = tpl.indexOf(s, last + 1); expect(i, s).toBeGreaterThan(last); last = i }

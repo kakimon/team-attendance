@@ -1,13 +1,14 @@
 <script setup lang="ts">
-// トップページ（未ログイン時）: header, main visual with app screens, usage numbers, features, PRO (planned),
-// how to start, footer. White base, navy text, blue accent. Only this page uses this look;
+// トップページ（未ログイン時）: header, main visual with app screens, usage numbers, features, roles,
+// PRO (planned), how to start, footer. White base, navy text, blue accent. Only this page uses this look;
 // the screens inside the app keep their own design.
 // Login itself stays in pages/index.vue (Google login with the invitation / redirect kept).
-import { CalendarCheck, ExternalLink, Link, LogIn, Sparkles, UsersRound, HeartHandshake } from 'lucide-vue-next'
+import { CalendarCheck, Check, ExternalLink, Link, LogIn, Sparkles, UsersRound, HeartHandshake } from 'lucide-vue-next'
 import type { DemoUser } from '~/plugins/data.client'
 import type { ServiceStats } from '~/utils/types'
 import type { InviteKind } from '~/utils/loginTarget'
 import { formatCount, loadServiceStats } from '~/utils/serviceStats'
+import { ROLE_ROWS, ROLES } from '~/utils/roleTable'
 
 const props = defineProps<{
   invite: InviteKind
@@ -115,7 +116,8 @@ function start(intent: 'create' | null = null) {
         <div>
           <p class="lp-eyebrow">スポーツ少年団・サークル・地域活動に</p>
           <h1 class="mt-3 text-[1.9rem] font-bold leading-tight tracking-tight [word-break:keep-all] sm:text-[2.6rem]">
-            チームの予定と出欠を、<wbr>かんたんに。
+            <!-- 「チームの予定と出欠を、」 needs about 325px: under 360px it breaks after 「予定と」 (wider screens as before) -->
+            チームの予定と<br class="min-[360px]:hidden">出欠を、<wbr>かんたんに。
           </h1>
           <p class="lp-muted mt-5 max-w-xl leading-relaxed">
             「みんなの出欠」は、チームの予定を共有して、メンバーや保護者の出欠をまとめて確認できるサービスです。基本機能を無料でご利用いただけます。
@@ -208,6 +210,46 @@ function start(intent: 'create' | null = null) {
           </div>
         </section>
 
+        <!-- 3b. Who can do what -->
+        <section id="roles" aria-labelledby="roles-title" class="lp-section lp-roles">
+          <div class="mx-auto max-w-3xl px-4 sm:px-6">
+            <p class="lp-eyebrow text-center">ROLES</p>
+            <h2 id="roles-title" class="lp-h2 text-center">役割ごとにできること</h2>
+            <p class="lp-muted mt-3 text-center text-sm">チームの運営を、みんなで分担できます。</p>
+            <dl class="mt-8 grid gap-2 sm:grid-cols-3 sm:gap-3">
+              <div v-for="r in ROLES" :key="r.key" class="lp-role">
+                <dt class="text-sm font-bold">{{ r.label }}</dt>
+                <dd class="lp-muted text-xs leading-relaxed">{{ r.text }}</dd>
+              </div>
+            </dl>
+            <div class="lp-table-wrap mt-5">
+              <table class="lp-table">
+                <caption class="sr-only">役割ごとにできること（○はできる、－はできない）</caption>
+                <colgroup><col><col class="lp-col-role"><col class="lp-col-role"><col class="lp-col-role"></colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col" class="text-left">機能</th>
+                    <th v-for="r in ROLES" :key="r.key" scope="col"><template v-for="(part, j) in r.head" :key="j"><wbr v-if="j">{{ part }}</template></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in ROLE_ROWS" :key="row.label">
+                    <th scope="row" class="text-left"><template v-for="(part, j) in row.label.split('・')" :key="j"><template v-if="j">・<wbr></template>{{ part }}</template><span v-if="row.note" aria-hidden="true">&#x2060;※</span></th>
+                    <td v-for="(ok, i) in row.can" :key="ROLES[i].key">
+                      <span v-if="ok" class="lp-yes"><Check class="size-3.5" aria-hidden="true" /><span class="sr-only">できる</span></span>
+                      <span v-else class="lp-no"><span aria-hidden="true">－</span><span class="sr-only">できない</span></span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <ul class="lp-muted mt-4 space-y-1 text-xs leading-relaxed">
+              <li>オーナーは1チームにつき1人、共同管理者は最大3人まで設定できます。</li>
+              <li>※ 出欠を回答できるのは、本人と、自分が回答する人として登録した家族（お子さんなど）の分です。オーナー・共同管理者も、ほかの人の出欠は変更できません。</li>
+            </ul>
+          </div>
+        </section>
+
         <!-- 4. PRO (planned; no price or start date) -->
         <section id="pro" aria-labelledby="pro-title" class="lp-section lp-band">
           <div class="mx-auto max-w-6xl px-4 sm:px-6">
@@ -285,6 +327,8 @@ function start(intent: 'create' | null = null) {
 .lp-logo { background: var(--lp-blue); }
 .lp-navlink { border-radius: 0.5rem; padding: 0.45rem 0.7rem; font-size: 0.875rem; font-weight: 600; color: var(--lp-navy); }
 .lp-navlink:hover { background: var(--lp-blue-soft); color: var(--lp-blue); }
+/* 320px phones: the three links fit on one line without breaking inside a word. */
+@media (max-width: 359px) { .lp-subnav .lp-navlink { padding: 0.45rem 0.45rem; white-space: nowrap; } }
 .lp-eyebrow { font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.06em; color: var(--lp-blue); }
 .lp-h2 { margin-top: 0.4rem; font-size: 1.6rem; font-weight: 700; line-height: 1.3; }
 @media (min-width: 640px) { .lp-h2 { font-size: 1.9rem; } }
@@ -304,6 +348,25 @@ function start(intent: 'create' | null = null) {
 @media (min-width: 640px) { .lp-pro-item { flex-direction: column; gap: 0.6rem; } }
 .lp-alert { border: 1px solid #f3d29a; background: #fff9ec; border-radius: 0.75rem; padding: 1rem; }
 .lp-note { border: 1px solid var(--lp-line); border-left: 4px solid var(--lp-blue); background: #fff; border-radius: 0.75rem; padding: 1rem; }
+
+/* Roles table: fits a 320px screen without scrolling (fixed role columns, the function name wraps). */
+.lp-roles { padding-top: 0; }
+.lp-role { border: 1px solid var(--lp-line); border-radius: 0.75rem; background: #fff; padding: 0.7rem 0.9rem; }
+.lp-table-wrap { overflow: hidden; border: 1px solid var(--lp-line); border-radius: 0.75rem; background: #fff; }
+.lp-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 0.8125rem; }
+.lp-col-role { width: 3.9rem; }
+@media (min-width: 640px) { .lp-table { font-size: 0.875rem; } .lp-col-role { width: 7rem; } }
+.lp-table th, .lp-table td { padding: 0.65rem 0.3rem; text-align: center; vertical-align: middle; }
+/* Lines break only at 「・」 and between 共同 / 管理者 (never inside a word); anywhere only as a last resort. */
+.lp-table th { word-break: keep-all; overflow-wrap: anywhere; }
+.lp-table th[scope='row'], .lp-table thead th:first-child { padding-left: 0.9rem; text-align: left; font-weight: 600; line-height: 1.45; }
+.lp-table thead th { background: #f7f9fc; color: var(--lp-navy); font-size: 0.75rem; font-weight: 700; line-height: 1.3; }
+@media (min-width: 640px) { .lp-table thead th { font-size: 0.8125rem; } }
+.lp-table tbody tr { border-top: 1px solid var(--lp-line); }
+.lp-yes { display: inline-grid; place-items: center; width: 1.4rem; height: 1.4rem; border-radius: 999px; background: var(--lp-blue-soft); color: var(--lp-blue); }
+.lp-no { color: #9aa6bf; font-weight: 700; }
+/* Very small phones (320px): a little more room for the function names. */
+@media (max-width: 359px) { .lp-col-role { width: 3.4rem; } .lp-table thead th { font-size: 0.6875rem; } }
 
 .lp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem; min-height: 2.75rem; border-radius: 0.6rem; padding: 0 1.1rem; font-size: 0.9375rem; font-weight: 700; transition: background-color 0.15s, color 0.15s; }
 .lp-btn:disabled { opacity: 0.55; cursor: not-allowed; }
