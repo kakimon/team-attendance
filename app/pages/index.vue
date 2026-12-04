@@ -26,6 +26,10 @@ const signingIn = ref(false)
 /** Account deletion stopped half-way (data removed, account not yet): offer to finish it. */
 const deletionPending = ref(false)
 const loadingTeams = ref(false)
+/** The consent check failed (network): nothing is fetched and no team error is shown. */
+const consentUnknown = ref(false)
+/** Account whose consent was confirmed on this page: parts that fetch data wait for it. */
+const consentOkFor = ref<string | null>(null)
 let teamRequest = 0
 const ownedCount = computed(() => ownedTeamCount(teams.value))
 
@@ -38,7 +42,16 @@ async function afterLogin() {
   teams.value = null
   error.value = ''
   deletionPending.value = false
+  consentUnknown.value = false
   try {
+    // The route middleware checks consent when this page opens. A login that finishes while the page
+    // is already open (another tab, see the watch below) skips it, so check here too (cached: no
+    // extra request in the normal case). Nothing is fetched before the terms are accepted.
+    const gate = await loginGate(() => useConsent().ensure())
+    if (request !== teamRequest) return
+    if (gate === 'consent') return navigateTo(consentPath(route.fullPath), { replace: true })
+    if (gate === 'unknown') { consentUnknown.value = true; return }
+    consentOkFor.value = user.value?.id ?? null
     const [current, suspended] = await Promise.all([useRepo().myTeams(), useRepo().mySuspendedMemberships().catch(() => [])])
     if (request !== teamRequest) return
     // No teams at all: if a revised terms version started while this tab was open, the server shows
@@ -55,6 +68,12 @@ async function afterLogin() {
   finally { if (request === teamRequest) loadingTeams.value = false }
 }
 if (user.value) await afterLogin()
+// Logged in while this page was open (Supabase shares a login from another tab, or the account was
+// switched): run the same steps as a fresh page, starting with the consent check.
+watch(() => user.value?.id, (id, prev) => {
+  if (id !== prev) consentOkFor.value = null // signed out or another account: confirm again
+  if (isNewLogin(prev, id)) afterLogin()
+})
 
 /** intent 'create' = 「チームを作る」: after login go to the team creation page (an invitation wins). */
 async function google(intent: 'create' | null = null) {
@@ -66,8 +85,7 @@ async function google(intent: 'create' | null = null) {
   }
 }
 async function demo(id: string) {
-  signInDemo(id)
-  await afterLogin()
+  signInDemo(id) // the user watch above loads the teams
 }
 const externalUrl = computed(() => (import.meta.client ? externalBrowserUrl(location.href) : ''))
 const ROLE: Record<Role, string> = { owner: 'オーナー', admin: '共同管理者', member: 'メンバー' }
@@ -84,8 +102,13 @@ const ROLE: Record<Role, string> = { owner: 'オーナー', admin: '共同管理
         <NuxtLink to="/account/delete" class="btn btn-error btn-sm mt-3">退会を完了する</NuxtLink>
       </div>
       <p v-if="notice" role="status" class="rounded-box border-l-4 border-success bg-base-100 p-4 text-sm shadow-soft">{{ notice }}</p>
-      <OwnerTransferInbox @changed="afterLogin" />
-      <div v-if="teams === null && !error" class="space-y-3">
+      <OwnerTransferInbox v-if="consentOkFor && consentOkFor === user.id" @changed="afterLogin" />
+      <div v-if="consentUnknown" role="alert" class="rounded-box border border-warning/40 bg-base-100 p-4 text-sm shadow-soft">
+        <p class="font-bold">利用規約への同意状況を確認できませんでした</p>
+        <p class="mt-1 text-base-content/70">通信状況を確認して、もう一度お試しください。確認できるまで、チームの情報は表示しません。</p>
+        <button type="button" class="btn btn-primary btn-sm mt-3" :disabled="loadingTeams" @click="afterLogin">もう一度確認する</button>
+      </div>
+      <div v-else-if="teams === null && !error" class="space-y-3">
         <div v-for="i in 2" :key="i" class="skeleton h-20 rounded-box bg-base-100" />
       </div>
       <EmptyState v-else-if="teams && !teams.length && !stopped.length" :icon="UsersRound" title="まだチームに参加していません"
@@ -120,7 +143,7 @@ const ROLE: Record<Role, string> = { owner: 'オーナー', admin: '共同管理
       </section>
       <p v-if="error" class="text-sm text-error">{{ error }}</p>
 
-      <OwnedTeamUsage :count="ownedCount" :loading="loadingTeams" @refresh="afterLogin" />
+      <OwnedTeamUsage v-if="!consentUnknown" :count="ownedCount" :loading="loadingTeams" @refresh="afterLogin" />
       <NuxtLink to="/teams/new" class="btn btn-outline w-full border-dashed border-base-300 bg-base-100/60">
         <Plus class="size-4" />新しいチームを作る
       </NuxtLink>
